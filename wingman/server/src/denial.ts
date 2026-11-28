@@ -4,7 +4,18 @@ const DENIED_HEADS_MAX = 5;
 export const HINT_MAX_CHARS = 400;
 
 const FILE_CHANGERS = new Set(['sed', 'cat', 'python', 'python3', 'node', 'tee', 'perl', 'awk']);
-const READERS = new Set(['grep', 'find', 'ls', 'cat', 'head', 'tail', 'wc', 'sort', 'mkdir', 'diff']);
+const READERS = new Set([
+  'grep',
+  'find',
+  'ls',
+  'cat',
+  'head',
+  'tail',
+  'wc',
+  'sort',
+  'mkdir',
+  'diff',
+]);
 const CALLER_ONLY = new Set([
   'glab',
   'curl',

@@ -28751,13 +28751,15 @@ function indexOfAccount(registry2, id) {
   return i;
 }
 var RATE_LIMIT_REASON = "rate_limit";
-async function markLimited(id, until, reason) {
+async function markLimited(id, until, reason, keepLater = false) {
   const registry2 = await loadAccounts();
   const i = indexOfAccount(registry2, id);
   const account = registry2.accounts[i];
   if (account.status !== void 0 && account.status !== "active" && account.status !== RATE_LIMITED) {
     throw new Error(`Account "${id}" is ${account.status}; enable it before marking it limited`);
   }
+  const existing = Date.parse(account.limited_until ?? "");
+  if (keepLater && account.status === RATE_LIMITED && existing > until.getTime()) return;
   const entry = { ...account, status: RATE_LIMITED, limited_until: until.toISOString() };
   if (reason === void 0) delete entry.limited_reason;
   else entry.limited_reason = reason;
@@ -28873,7 +28875,7 @@ var UNIT_MS = {
   m: 6e4,
   s: 1e3
 };
-var DURATION_PART = "(\\d+(?:\\.\\d+)?)\\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\\b";
+var DURATION_PART = "(\\d+(?:\\.\\d+)?)\\s*(days?|d|hours?|hrs?|h|milliseconds?|ms|minutes?|mins?|m|seconds?|secs?|s)\\b";
 var DURATION_RUN = `(?:${DURATION_PART}[\\s,]*(?:and\\s+)?)+`;
 var AFTER_KEYWORD = new RegExp(
   `(?:resets?|retry|try again)(?:\\s+(?:again|will happen))?\\s+(?:after|in)\\s+(${DURATION_RUN})`,
@@ -28883,15 +28885,17 @@ var AFTER_IN = new RegExp(`\\bin\\s+(${DURATION_RUN})`, "i");
 function sumDuration(run) {
   let total = 0;
   for (const m of run.matchAll(new RegExp(DURATION_PART, "gi"))) {
-    total += Number(m[1]) * UNIT_MS[m[2].charAt(0).toLowerCase()];
+    const unit = m[2].toLowerCase();
+    total += Number(m[1]) * (/^(?:ms|millis)/.test(unit) ? 1 : UNIT_MS[unit.charAt(0)]);
   }
   return total;
 }
 function parseResetDuration(text) {
-  const run = AFTER_KEYWORD.exec(text)?.[1] ?? AFTER_IN.exec(text)?.[1];
+  const head = text.slice(0, LIMIT_TEXT_CHARS);
+  const run = AFTER_KEYWORD.exec(head)?.[1] ?? AFTER_IN.exec(head)?.[1];
   if (run === void 0) return void 0;
   const ms = Math.round(sumDuration(run));
-  return ms > 0 ? ms : void 0;
+  return ms > 0 ? Math.max(ms, 1e3) : void 0;
 }
 var DEFAULT_LIMIT_MS = 60 * 60 * 1e3;
 var LIMIT_MARGIN_MS = 60 * 1e3;
@@ -30639,6 +30643,17 @@ async function runBranchGc(opts = {}) {
     if (branch === void 0 || cleaned === void 0 || !isRunBranchOf(meta3, branch)) continue;
     const at = Date.parse(cleaned);
     if (!Number.isFinite(at) || now - at <= maxAgeMs) continue;
+    if (meta3.branch === branch) {
+      out.push({
+        run_id: meta3.id,
+        repo,
+        branch,
+        state: "unmerged",
+        action: "skipped",
+        note: "branch is the caller branch"
+      });
+      continue;
+    }
     const git2 = (args) => defaultExec2("git", args, { cwd: repo, env: withoutProxy(process.env), timeoutMs: 3e4 });
     if ((await git2(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])).code !== 0) {
       continue;
@@ -30658,7 +30673,7 @@ async function runBranchGc(opts = {}) {
     };
     if (!merged && !opts.force) entry.action = "kept_unmerged";
     else if (opts.yes) {
-      entry.action = (await git2(["branch", "-D", branch])).code === 0 ? "deleted" : "failed";
+      entry.action = (await git2(["branch", "-D", "--", branch])).code === 0 ? "deleted" : "failed";
     }
     out.push(entry);
   }
@@ -30697,7 +30712,7 @@ var COMMANDS = ["wait", "gc", "accounts", "doctor"];
 var NO_RESULT_TEXT = "[wingman] the run ended without a result message (supervisor gone)";
 var ORPHAN_DRAIN_MS = 3500;
 var WAIT_USAGE = "usage: wingman wait <run_id> [--timeout-ms N] [--poll-ms N] [--grace-ms N]";
-var GC_USAGE = "usage: wingman gc [--older-than-days N] [--dry-run]\n       wingman gc --branches [--older-than-days N] [--yes [--force]]";
+var GC_USAGE = "usage: wingman gc [--older-than-days N] [--dry-run]\n       wingman gc --branches [--older-than-days N] [--yes [--force]]\n       gc --branches runs instead of the normal retention pass, not after it";
 var UsageError = class extends Error {
 };
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -30839,8 +30854,11 @@ async function waitCommand(args) {
 async function branchesCommand(olderThanDays, yes, force) {
   const list2 = await runBranchGc({ olderThanDays, yes, force });
   for (const c of list2) {
-    process.stdout.write(`${c.action} ${c.state} ${c.branch} (run ${c.run_id}, ${c.repo})
-`);
+    const note = c.note === void 0 ? "" : `: ${c.note}`;
+    process.stdout.write(
+      `${c.action} ${c.state} ${c.branch} (run ${c.run_id}, ${c.repo})${note}
+`
+    );
   }
   const count = (action) => list2.filter((c) => c.action === action).length;
   process.stdout.write(
@@ -31873,7 +31891,8 @@ ${commitNote}` };
       await markLimited(
         current2.account,
         new Date(Date.now() + limitDurationMs(outcome.text)),
-        RATE_LIMIT_REASON
+        RATE_LIMIT_REASON,
+        true
       ).catch(() => void 0);
     }
   } else if (outcome.status === "failed" || outcome.status === "failed_no_report") {
@@ -40268,7 +40287,18 @@ var EMPTY_COMPLETION_RESULT = {
 var DENIED_HEADS_MAX = 5;
 var HINT_MAX_CHARS = 400;
 var FILE_CHANGERS = /* @__PURE__ */ new Set(["sed", "cat", "python", "python3", "node", "tee", "perl", "awk"]);
-var READERS = /* @__PURE__ */ new Set(["grep", "find", "ls", "cat", "head", "tail", "wc", "sort", "mkdir", "diff"]);
+var READERS = /* @__PURE__ */ new Set([
+  "grep",
+  "find",
+  "ls",
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "sort",
+  "mkdir",
+  "diff"
+]);
 var CALLER_ONLY = /* @__PURE__ */ new Set([
   "glab",
   "curl",

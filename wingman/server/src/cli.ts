@@ -16,7 +16,7 @@ const ORPHAN_DRAIN_MS = 3500;
 
 const WAIT_USAGE = 'usage: wingman wait <run_id> [--timeout-ms N] [--poll-ms N] [--grace-ms N]';
 const GC_USAGE =
-  'usage: wingman gc [--older-than-days N] [--dry-run]\n       wingman gc --branches [--older-than-days N] [--yes [--force]]';
+  'usage: wingman gc [--older-than-days N] [--dry-run]\n       wingman gc --branches [--older-than-days N] [--yes [--force]]\n       gc --branches runs instead of the normal retention pass, not after it';
 
 class UsageError extends Error {}
 
@@ -185,7 +185,10 @@ async function branchesCommand(
 ): Promise<number> {
   const list = await runBranchGc({ olderThanDays, yes, force });
   for (const c of list) {
-    process.stdout.write(`${c.action} ${c.state} ${c.branch} (run ${c.run_id}, ${c.repo})\n`);
+    const note = c.note === undefined ? '' : `: ${c.note}`;
+    process.stdout.write(
+      `${c.action} ${c.state} ${c.branch} (run ${c.run_id}, ${c.repo})${note}\n`,
+    );
   }
   const count = (action: string): number => list.filter((c) => c.action === action).length;
   process.stdout.write(

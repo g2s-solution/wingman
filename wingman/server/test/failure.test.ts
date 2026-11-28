@@ -66,6 +66,18 @@ describe('parseResetDuration', () => {
     expect(parseResetDuration('')).toBeUndefined();
     expect(parseResetDuration('stopped in 3 files')).toBeUndefined();
   });
+
+  it('reads milliseconds as a small positive wait of at least one second', () => {
+    expect(parseResetDuration('retry in 500ms')).toBe(1000);
+    expect(parseResetDuration('retry in 2500 milliseconds')).toBe(2500);
+  });
+
+  it('reads only the head of the text', () => {
+    const late = `${'x '.repeat(600)}the build will finish in 5 minutes`;
+    expect(parseResetDuration(late)).toBeUndefined();
+    expect(limitDurationMs(late)).toBe(DEFAULT_LIMIT_MS);
+    expect(parseResetDuration('rate limited, retry in 5 minutes')).toBe(5 * MIN);
+  });
 });
 
 describe('limitDurationMs', () => {

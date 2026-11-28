@@ -125,6 +125,17 @@ describe('runBranchGc', () => {
     expect(list.map((c) => c.branch)).toEqual([named.branch]);
   });
 
+  it('never deletes a branch that is also the caller branch, even with force', async () => {
+    const repo = makeRepo();
+    const { id, branch } = finishedRun({ repo, cleanedDaysAgo: 40, commits: true });
+    updateStatus(id, 'done', { branch });
+    const list = await runBranchGc({ olderThanDays: 30, yes: true, force: true });
+    expect(list).toMatchObject([
+      { branch, action: 'skipped', note: 'branch is the caller branch' },
+    ]);
+    expect(branchesOf(repo)).toContain(branch);
+  });
+
   it('reports a failure instead of deleting a branch that is checked out in a worktree', async () => {
     const repo = makeRepo();
     const { branch } = finishedRun({ repo, cleanedDaysAgo: 40 });

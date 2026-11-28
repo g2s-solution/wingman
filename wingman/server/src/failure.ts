@@ -44,7 +44,7 @@ const UNIT_MS: Record<string, number> = {
   s: 1000,
 };
 const DURATION_PART =
-  '(\\d+(?:\\.\\d+)?)\\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\\b';
+  '(\\d+(?:\\.\\d+)?)\\s*(days?|d|hours?|hrs?|h|milliseconds?|ms|minutes?|mins?|m|seconds?|secs?|s)\\b';
 const DURATION_RUN = `(?:${DURATION_PART}[\\s,]*(?:and\\s+)?)+`;
 const AFTER_KEYWORD = new RegExp(
   `(?:resets?|retry|try again)(?:\\s+(?:again|will happen))?\\s+(?:after|in)\\s+(${DURATION_RUN})`,
@@ -55,17 +55,22 @@ const AFTER_IN = new RegExp(`\\bin\\s+(${DURATION_RUN})`, 'i');
 function sumDuration(run: string): number {
   let total = 0;
   for (const m of run.matchAll(new RegExp(DURATION_PART, 'gi'))) {
-    total += Number(m[1]) * UNIT_MS[m[2]!.charAt(0).toLowerCase()]!;
+    const unit = m[2]!.toLowerCase();
+    total += Number(m[1]) * (/^(?:ms|millis)/.test(unit) ? 1 : UNIT_MS[unit.charAt(0)]!);
   }
   return total;
 }
 
-/** "reset after 23h 45m 11s", "resets in 30m", "try again in 2 hours": the wait in milliseconds, or undefined. */
+/**
+ * "reset after 23h 45m 11s", "resets in 30m", "try again in 2 hours", "retry in 500ms": the wait in
+ * milliseconds (at least one second), or undefined. Only the head is read, as in classifyFailure.
+ */
 export function parseResetDuration(text: string): number | undefined {
-  const run = AFTER_KEYWORD.exec(text)?.[1] ?? AFTER_IN.exec(text)?.[1];
+  const head = text.slice(0, LIMIT_TEXT_CHARS);
+  const run = AFTER_KEYWORD.exec(head)?.[1] ?? AFTER_IN.exec(head)?.[1];
   if (run === undefined) return undefined;
   const ms = Math.round(sumDuration(run));
-  return ms > 0 ? ms : undefined;
+  return ms > 0 ? Math.max(ms, 1000) : undefined;
 }
 
 export const DEFAULT_LIMIT_MS = 60 * 60 * 1000;

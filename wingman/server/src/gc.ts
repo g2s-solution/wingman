@@ -99,7 +99,7 @@ export interface BranchGcOptions {
 }
 
 export type BranchState = 'merged' | 'unmerged';
-export type BranchAction = 'deleted' | 'would_delete' | 'kept_unmerged' | 'failed';
+export type BranchAction = 'deleted' | 'would_delete' | 'kept_unmerged' | 'failed' | 'skipped';
 
 export interface BranchCandidate {
   run_id: string;
@@ -107,6 +107,7 @@ export interface BranchCandidate {
   branch: string;
   state: BranchState;
   action: BranchAction;
+  note?: string;
 }
 
 /** Only a branch wingman named for this run is ever deleted, never a caller branch. */
@@ -130,6 +131,17 @@ export async function runBranchGc(opts: BranchGcOptions = {}): Promise<BranchCan
     if (branch === undefined || cleaned === undefined || !isRunBranchOf(meta, branch)) continue;
     const at = Date.parse(cleaned);
     if (!Number.isFinite(at) || now - at <= maxAgeMs) continue;
+    if (meta.branch === branch) {
+      out.push({
+        run_id: meta.id,
+        repo,
+        branch,
+        state: 'unmerged',
+        action: 'skipped',
+        note: 'branch is the caller branch',
+      });
+      continue;
+    }
     const git = (args: string[]) =>
       defaultExec('git', args, { cwd: repo, env: withoutProxy(process.env), timeoutMs: 30_000 });
     if ((await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])).code !== 0) {
@@ -155,7 +167,7 @@ export async function runBranchGc(opts: BranchGcOptions = {}): Promise<BranchCan
     if (!merged && !opts.force) entry.action = 'kept_unmerged';
     else if (opts.yes) {
       // -D: the merge check above is ours; `branch -d` would judge against the checked-out branch instead
-      entry.action = (await git(['branch', '-D', branch])).code === 0 ? 'deleted' : 'failed';
+      entry.action = (await git(['branch', '-D', '--', branch])).code === 0 ? 'deleted' : 'failed';
     }
     out.push(entry);
   }

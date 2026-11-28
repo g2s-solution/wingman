@@ -32,7 +32,18 @@ describe('denialHint', () => {
   });
 
   it('points denied readers and mkdir at the file tools when a preset is known', () => {
-    for (const cmd of ['grep', 'find', 'ls', 'cat', 'head', 'tail', 'wc', 'sort', 'mkdir', 'diff']) {
+    for (const cmd of [
+      'grep',
+      'find',
+      'ls',
+      'cat',
+      'head',
+      'tail',
+      'wc',
+      'sort',
+      'mkdir',
+      'diff',
+    ]) {
       for (const preset of ['readonly', 'edit-files', 'edit']) {
         expect(denialHint([`Bash(${cmd})`], preset), cmd).toContain(
           'Use the Read, Grep and Glob tools; create or change files with Edit and Write.',
