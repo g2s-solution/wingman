@@ -137,8 +137,14 @@ export async function runBranchGc(opts: BranchGcOptions = {}): Promise<BranchCan
     }
     const merged =
       meta.branch !== undefined &&
-      (await git(['merge-base', '--is-ancestor', `refs/heads/${branch}`, `refs/heads/${meta.branch}`]))
-        .code === 0;
+      (
+        await git([
+          'merge-base',
+          '--is-ancestor',
+          `refs/heads/${branch}`,
+          `refs/heads/${meta.branch}`,
+        ])
+      ).code === 0;
     const entry: BranchCandidate = {
       run_id: meta.id,
       repo,

@@ -2,6 +2,16 @@
 
 Versions are the plugin version in `wingman/.claude-plugin/plugin.json`. Claude Code only updates an installed plugin when this number changes.
 
+## 0.5.12
+
+- A 429 or quota error (an `is_error` result with no `rate_limit_event`) now ends the run `rate_limited` instead of `failed`, and limits the account (`limited_reason: rate_limit`) for the wait quoted in the text, one hour when none is quoted, at most 24 hours and a minute. New pure `classifyFailure` and `parseResetDuration` in `failure.ts`. An `allowed` rate-limit event still limits nothing.
+- Runs that end `failed`, `failed_no_report` or `rate_limited` record `failure_reason` (`quota`, `rate_limit`, `auth`, `timeout`, `spawn`, `other`) in `meta.json`, shown in `wingman_status` and `wingman_list`. Only the enum is stored, never the error text; older metas load unchanged and the breaker is unchanged.
+- The `edit` and `edit-files` presets allow `cat`, `grep`, `ls`, `find`, `head`, `tail`, `wc`, `sort`, `diff` and `mkdir`; `readonly` is unchanged. `find -exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint`, `-fprintf`, `-fprint0` and `-fls` are denied for every run.
+- The denied-commands `hint` depends on the denied heads (cd, file changers and heredocs, readers in readonly, commands only the caller can run, a Bash denial with no recorded command) and stays under 400 characters. A Bash denial with no `command` field is recorded as `Bash(no command; keys: ...)`.
+- Guard rule 5 now also says to change files with the Edit and Write tools, not with sed, python, node, tee or heredocs.
+- Cleanup follow-through: `wingman_cleanup` stamps `cleaned_at`; until then `wingman_result`, `wingman_status` and `wingman_list` show `cleanup_pending` for a finished run with a worktree or run branch. New `wingman gc --branches [--older-than-days N] [--yes [--force]]` lists (dry run by default) and deletes run branches of cleaned runs; unmerged branches need `--force`. Nothing is deleted automatically.
+- The `new-agent` skill and the `wingman_start` description tell callers not to ask for `env`, `sed`, `python3`, heredocs and the like, to keep briefs short, and to name another `account` when one is rate limited.
+
 ## 0.5.11
 
 - Guardrails per provider are now documented honestly (DESIGN.md, the `wingman_start` description, the `new-agent` skill): the deny list, push ban and plugin ban are enforced for Claude only; OpenCode has a per-run permission config; Codex has the sandbox flag and the prompt. For non-Claude accounts prefer `readonly` or review the run branch more carefully.

@@ -178,7 +178,11 @@ async function waitCommand(args: string[]): Promise<number> {
   }
 }
 
-async function branchesCommand(olderThanDays: number, yes: boolean, force: boolean): Promise<number> {
+async function branchesCommand(
+  olderThanDays: number,
+  yes: boolean,
+  force: boolean,
+): Promise<number> {
   const list = await runBranchGc({ olderThanDays, yes, force });
   for (const c of list) {
     process.stdout.write(`${c.action} ${c.state} ${c.branch} (run ${c.run_id}, ${c.repo})\n`);

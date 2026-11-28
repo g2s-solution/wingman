@@ -87,7 +87,7 @@ switch (mode) {
     break;
   case 'api_429':
     result(
-      'API Error: Request rejected (429) This request would exceed your account\'s rate limit. Please try again later. (reset after 2h 5m 0s)',
+      "API Error: Request rejected (429) This request would exceed your account's rate limit. Please try again later. (reset after 2h 5m 0s)",
       { is_error: true },
     );
     process.exit(1);

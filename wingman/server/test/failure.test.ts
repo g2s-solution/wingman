@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { isAccountFailure } from '../src/breaker.js';
+import { consecutiveFailures, isAccountFailure } from '../src/breaker.js';
 import {
   classifyFailure,
   DEFAULT_LIMIT_MS,
@@ -11,7 +11,7 @@ import {
 } from '../src/failure.js';
 import { loadAccounts, saveAccounts } from '../src/registry.js';
 import { mapOutcome, waitForRun } from '../src/runner.js';
-import { readMeta, runSummary } from '../src/runs.js';
+import { createRun, listRuns, readMeta, runSummary, updateStatus } from '../src/runs.js';
 import { createHandlers } from '../src/tools.js';
 import type { Account } from '../src/types.js';
 import { bundleSupervisor, makeLauncher, tmp } from './helpers.js';
@@ -82,7 +82,9 @@ describe('isAccountFailure with limit texts', () => {
     expect(isAccountFailure({ timedOut: false, text: 'API Error: Request rejected (429)' })).toBe(
       false,
     );
-    expect(isAccountFailure({ timedOut: false, text: 'all claude accounts have exhausted their quota' })).toBe(false);
+    expect(
+      isAccountFailure({ timedOut: false, text: 'all claude accounts have exhausted their quota' }),
+    ).toBe(false);
     expect(isAccountFailure({ timedOut: false, text: 'Not logged in' })).toBe(true);
   });
 });
@@ -234,9 +236,17 @@ describe('runs that hit a 429 or a quota', () => {
     expect(a.status).toBeUndefined();
   });
 
+  it('loads an older failed meta that has no failure_reason, and the breaker still ignores it', () => {
+    const meta = createRun({ account: 'a', cwd: home, session_id: 's', depth: 0, prompt_chars: 1 });
+    updateStatus(meta.id, 'failed');
+    expect(readMeta(meta.id).failure_reason).toBeUndefined();
+    expect(runSummary(meta.id)).not.toHaveProperty('failure_reason');
+    expect(consecutiveFailures(listRuns(), 'a')).toBe(0);
+  });
+
   it('stores only the enum, never the error text', async () => {
     const { done } = await runWith('api_429');
-    expect(JSON.stringify(readMeta(done.id))).not.toContain('account\'s rate limit');
+    expect(JSON.stringify(readMeta(done.id))).not.toContain("account's rate limit");
     expect(JSON.stringify(runSummary(done.id, { limit: 1 }).failure_reason)).toBe('"rate_limit"');
   });
 });

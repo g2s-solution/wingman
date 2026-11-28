@@ -43,7 +43,8 @@ const UNIT_MS: Record<string, number> = {
   m: 60_000,
   s: 1000,
 };
-const DURATION_PART = '(\\d+(?:\\.\\d+)?)\\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\\b';
+const DURATION_PART =
+  '(\\d+(?:\\.\\d+)?)\\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\\b';
 const DURATION_RUN = `(?:${DURATION_PART}[\\s,]*(?:and\\s+)?)+`;
 const AFTER_KEYWORD = new RegExp(
   `(?:resets?|retry|try again)(?:\\s+(?:again|will happen))?\\s+(?:after|in)\\s+(${DURATION_RUN})`,

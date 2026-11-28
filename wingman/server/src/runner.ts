@@ -28,12 +28,7 @@ import {
 } from './guard.js';
 import { runDir, wingmanHome } from './paths.js';
 import { breakerConfig, isAccountFailure, tripBreaker } from './breaker.js';
-import {
-  classifyFailure,
-  isLimitReason,
-  limitDurationMs,
-  type FailureReason,
-} from './failure.js';
+import { classifyFailure, isLimitReason, limitDurationMs, type FailureReason } from './failure.js';
 import {
   assertModelName,
   markLimited,
@@ -197,7 +192,11 @@ export function mapOutcome(input: {
     const reason = classifyFailure(text);
     // a 429 or quota error arrives as an error result without any rate_limit_event
     if (rateRejected || isLimitReason(reason)) {
-      return { status: 'rate_limited', text, reason: isLimitReason(reason) ? reason : 'rate_limit' };
+      return {
+        status: 'rate_limited',
+        text,
+        reason: isLimitReason(reason) ? reason : 'rate_limit',
+      };
     }
     return { status: 'failed', text, reason };
   }

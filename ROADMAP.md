@@ -20,6 +20,8 @@ The order follows dependencies: first make the public project healthy, safe and 
 
 **v0.5.10**: the caller decides on a worktree; a `readonly` run runs in `cwd` by default, `worktree:true` opts in.
 
+**v0.5.12**: usage-review fixes: 429 and quota errors end `rate_limited` and limit the account, `failure_reason` in `meta.json`, shell reads in the edit presets, a hint per denied command, the Edit and Write rule in the guard prompt, `cleanup_pending` and `wingman gc --branches`.
+
 **v0.5.6**: failure circuit breaker: 3 failed runs in a row limit an account for 30 minutes (`limited_reason: consecutive_failures`).
 
 **v0.5** (0.5.0 to 0.5.4): providers other than Claude Code. The adapter registry picks the adapter from the account's `provider`; accounts can set a model per tier (`--haiku`, `--sonnet`, `--opus`); Codex (`codex exec`, sandbox by preset, wingman commits for it) and OpenCode (`opencode run`, per-run permission config, XDG-isolated profile) run behind the same `wingman_*` tools and masked, paged report. Guardrails are weaker than for Claude (prompt-level plus the sandbox or permission config); see the README.

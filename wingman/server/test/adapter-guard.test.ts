@@ -17,18 +17,9 @@ const account: Account = {
   command: '/bin/launcher',
 };
 const NOT_IN_EDIT_FILES = ['Agent', 'Skill', 'Bash(node:*)', 'Bash(npm:*)'];
-const BASICS = [
-  'cat',
-  'grep',
-  'ls',
-  'find',
-  'head',
-  'tail',
-  'wc',
-  'sort',
-  'diff',
-  'mkdir',
-].map((c) => `Bash(${c}:*)`);
+const BASICS = ['cat', 'grep', 'ls', 'find', 'head', 'tail', 'wc', 'sort', 'diff', 'mkdir'].map(
+  (c) => `Bash(${c}:*)`,
+);
 const spec: StartSpec = {
   prompt: 'do it',
   cwd: '/x',

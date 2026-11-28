@@ -71,9 +71,11 @@ describe('guard prompt and default max_turns', () => {
     expect(rule).toMatch(
       /Change files with the Edit and Write tools, not with sed, python, node, tee or heredocs/,
     );
-    expect(guardPrompt('codex').split('\n').find((l) => l.startsWith('5. '))).toMatch(
-      /your file-editing tool/,
-    );
+    expect(
+      guardPrompt('codex')
+        .split('\n')
+        .find((l) => l.startsWith('5. ')),
+    ).toMatch(/your file-editing tool/);
     expect(lines.at(-1)).toMatch(/^6\. Always end with a final report/);
   });
 
@@ -425,6 +427,54 @@ describe('cleanup accept', () => {
       'run_id',
       'worktree_removed',
     ]);
+  });
+
+  it('result, status and list remind about a run that is not cleaned up, until it is', async () => {
+    await register(launcher('ok').command);
+    const client = await connect();
+    const repo = makeRepo('feat/r');
+    const started = await call(client, 'wingman_start', {
+      account: 'target',
+      prompt: 'do it',
+      cwd: repo,
+      preset: 'edit',
+    });
+    const id = started.data.run_id as string;
+    await settle(id);
+    for (const name of ['wingman_result', 'wingman_status']) {
+      const res = await call(client, name, { run_id: id });
+      expect(res.data, name).toMatchObject({ cleanup_pending: true });
+      expect(res.data.next as string, name).toMatch(/wingman_cleanup with accept or discard/);
+    }
+    const listed = await call(client, 'wingman_list', {});
+    expect((listed.data.runs as { id: string; cleanup_pending?: boolean }[])[0]).toMatchObject({
+      id,
+      cleanup_pending: true,
+    });
+
+    await call(client, 'wingman_cleanup', { run_id: id, action: 'accept' });
+    expect(readMeta(id)).toMatchObject({ cleaned_action: 'accept' });
+    for (const name of ['wingman_result', 'wingman_status']) {
+      const res = await call(client, name, { run_id: id });
+      expect(res.data, name).not.toHaveProperty('cleanup_pending');
+      expect(res.data, name).not.toHaveProperty('next');
+    }
+    const after = await call(client, 'wingman_list', {});
+    expect((after.data.runs as Record<string, unknown>[])[0]).not.toHaveProperty('cleanup_pending');
+  });
+
+  it('a readonly run in cwd has nothing to clean up, and a running run is not reminded', async () => {
+    await register(launcher('ok').command);
+    const client = await connect();
+    const started = await call(client, 'wingman_start', {
+      account: 'target',
+      prompt: 'look',
+      cwd: makeRepo('feat/q'),
+    });
+    const id = started.data.run_id as string;
+    await settle(id);
+    const res = await call(client, 'wingman_result', { run_id: id });
+    expect(res.data).not.toHaveProperty('cleanup_pending');
   });
 
   it('accept on a readonly run says it is equivalent to discard, without an error', async () => {
