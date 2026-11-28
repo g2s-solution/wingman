@@ -31673,7 +31673,8 @@ function mapOutcome(input2) {
   }
   const text = finished.result ?? "";
   if (finished.is_error || !killedAfterResult && exitCode !== null && exitCode !== 0) {
-    const reason = classifyFailure(text);
+    const found = classifyFailure(text);
+    const reason = finished.is_error || !isLimitReason(found) ? found : "other";
     if (rateRejected || isLimitReason(reason)) {
       return {
         status: "rate_limited",
@@ -40503,7 +40504,7 @@ var startInput = {
     'Model for the run. "haiku", "sonnet" or "opus" map to the models set for that tier on the chosen account (see wingman_accounts `models`); any other value is passed to the provider as is and must be a model name that provider accepts. Omitted: the provider default. A Codex account ignores Claude-only options: `allowed_tools` and `max_turns` are refused for it.'
   ),
   preset: external_exports.string().min(1).optional().describe(
-    'Tool preset: "readonly" (default), "edit-files" (changes files and commits; runs only git and date) or "edit" (also runs node and npm: arbitrary code).'
+    'Tool preset: "readonly" (default), "edit-files" (changes files and commits; runs git, date, cat, grep, ls, find, head, tail, wc, sort, diff and mkdir) or "edit" (also runs node and npm: arbitrary code).'
   ),
   allowed_tools: external_exports.array(external_exports.string().min(1).max(300).regex(TOOL_ITEM, "invalid tool rule")).max(100).optional(),
   max_turns: external_exports.number().int().positive().max(1e3).optional().describe(
@@ -40673,7 +40674,7 @@ function buildServer(deps = {}) {
   server.registerTool(
     "wingman_start",
     {
-      description: `Start a one-shot detached run of Claude Code on another registered account (random active one when account is omitted); to give more work, start a new run. Returns run_id, account and status only. Presets: "readonly" (default), "edit-files" (edits files and commits; runs only git and date) and "edit" (also runs node and npm). The preset "edit" runs arbitrary code under the target account and the deny rules are advisory, not a sandbox. The deny rules, the push ban and the plugin ban are enforced for Claude accounts only; OpenCode gets a per-run permission config and Codex only a sandbox flag plus the prompt, so for non-Claude accounts prefer "readonly" or review the run branch more carefully; "setup" is an arbitrary shell command run as the caller's user, outside the presets. Worktree: a readonly run executes in cwd by default (sees uncommitted changes, no branch, no cleanup needed); edit presets get a fresh worktree and a run branch. Pass worktree:true for a readonly run that must read the committed HEAD while you keep editing, needs setup or installed dependencies, runs alongside others in the same repo, or must not see your uncommitted changes. Brief: the run has no env, sed, python3, heredocs or (readonly) cat, grep and find, so do not ask for them; name Read, Grep, Glob, Edit and Write instead, and keep the brief under about 3000 characters. When an account is rate limited, pass another as "account". Then run bin/wingman-wait <run_id> in the background and call wingman_result, then wingman_cleanup. ${LOGS_WARNING}`,
+      description: `Start a one-shot detached run of Claude Code on another registered account (random active one when account is omitted); to give more work, start a new run. Returns run_id, account and status only. Presets: "readonly" (default), "edit-files" (edits files and commits; runs git, date and plain reads such as cat, grep, ls, find, plus mkdir) and "edit" (also runs node and npm). The preset "edit" runs arbitrary code under the target account and the deny rules are advisory, not a sandbox. The deny rules, the push ban and the plugin ban are enforced for Claude accounts only; OpenCode gets a per-run permission config and Codex only a sandbox flag plus the prompt, so for non-Claude accounts prefer "readonly" or review the run branch more carefully; "setup" is an arbitrary shell command run as the caller's user, outside the presets. Worktree: a readonly run executes in cwd by default (sees uncommitted changes, no branch, no cleanup needed); edit presets get a fresh worktree and a run branch. Pass worktree:true for a readonly run that must read the committed HEAD while you keep editing, needs setup or installed dependencies, runs alongside others in the same repo, or must not see your uncommitted changes. Brief: the run has no env, sed, python3, heredocs or (readonly) cat, grep and find, so do not ask for them; name Read, Grep, Glob, Edit and Write instead, and keep the brief under about 3000 characters. When an account is rate limited, pass another as "account". Then run bin/wingman-wait <run_id> in the background and call wingman_result, then wingman_cleanup. ${LOGS_WARNING}`,
       inputSchema: strictInput("wingman_start", startInput)
     },
     wrap(h.start)

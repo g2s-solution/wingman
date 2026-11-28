@@ -189,7 +189,9 @@ export function mapOutcome(input: {
   }
   const text = finished.result ?? '';
   if (finished.is_error || (!killedAfterResult && exitCode !== null && exitCode !== 0)) {
-    const reason = classifyFailure(text);
+    const found = classifyFailure(text);
+    // a report of a run that merely exited nonzero is the task's text, even when it mentions a limit
+    const reason = finished.is_error || !isLimitReason(found) ? found : 'other';
     // a 429 or quota error arrives as an error result without any rate_limit_event
     if (rateRejected || isLimitReason(reason)) {
       return {

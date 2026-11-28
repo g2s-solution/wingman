@@ -124,6 +124,18 @@ describe('mapOutcome and failure_reason', () => {
     });
   });
 
+  it('a nonzero exit with an ordinary report that mentions a rate limit stays failed', () => {
+    expect(
+      mapOutcome({
+        ...base,
+        finished: {
+          result: 'Added a rate limit to the login endpoint; 2 tests failed',
+          is_error: false,
+        },
+      }),
+    ).toMatchObject({ status: 'failed', reason: 'other' });
+  });
+
   it('a rejected rate_limit_event still wins; a clean finish has no reason', () => {
     expect(
       mapOutcome({ ...base, rateRejected: true, finished: finished('You have hit your limit') }),

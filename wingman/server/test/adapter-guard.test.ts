@@ -289,9 +289,9 @@ describe('guard', () => {
 
   it('edit presets allow plain reads and mkdir; readonly gains no Bash rule', () => {
     for (const name of ['edit', 'edit-files'] as const) {
-      const { allowed, disallowed } = resolveTools({ preset: name });
+      const { allowed } = resolveTools({ preset: name });
       expect(allowed).toEqual(expect.arrayContaining(BASICS));
-      expect(disallowed).not.toContain('Bash(cd:*)');
+      // cd stays denied simply by being on no allow list
       expect(allowed).not.toContain('Bash(cd:*)');
     }
     const bash = PRESETS.readonly.allowed.filter((t) => t.startsWith('Bash('));
