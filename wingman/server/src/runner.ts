@@ -464,6 +464,7 @@ export async function runSupervisor(runId: string): Promise<void> {
         current.account,
         new Date(Date.now() + limitDurationMs(outcome.text)),
         RATE_LIMIT_REASON,
+        true,
       ).catch(() => undefined);
     }
   } else if (outcome.status === 'failed' || outcome.status === 'failed_no_report') {

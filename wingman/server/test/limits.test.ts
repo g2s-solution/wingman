@@ -147,6 +147,17 @@ describe('registry file compatibility', () => {
     expect((await loadAccounts()).accounts[0]?.limited_until).toBe(at(HOUR).toISOString());
   });
 
+  it('markLimited with keepLater never shortens a limit and does extend it', async () => {
+    await saveAccounts({ accounts: [account('a')] });
+    await markLimited('a', at(3 * HOUR), 'rate_limit');
+    await markLimited('a', at(HOUR), 'rate_limit', true);
+    expect((await loadAccounts()).accounts[0]?.limited_until).toBe(at(3 * HOUR).toISOString());
+    await markLimited('a', at(5 * HOUR), 'rate_limit', true);
+    expect((await loadAccounts()).accounts[0]?.limited_until).toBe(at(5 * HOUR).toISOString());
+    await markLimited('a', at(HOUR), 'rate_limit');
+    expect((await loadAccounts()).accounts[0]?.limited_until).toBe(at(HOUR).toISOString());
+  });
+
   it('markLimited refuses a disabled account and an unknown one', async () => {
     await saveAccounts({ accounts: [account('off', { status: 'disabled' })] });
     await expect(markLimited('off', at(HOUR))).rejects.toThrow(/disabled/);
