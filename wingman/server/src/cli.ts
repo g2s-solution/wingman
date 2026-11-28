@@ -2,7 +2,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { accountsCommand, type Clock } from './accounts.js';
 import { defaultDeps, doctorCommand, type DoctorDeps } from './doctor.js';
-import { DEFAULT_OLDER_THAN_DAYS, runGc } from './gc.js';
+import { DEFAULT_OLDER_THAN_DAYS, runBranchGc, runGc } from './gc.js';
 import { runDir } from './paths.js';
 import { groupMembers } from './proc.js';
 import { reconcile, supervisorGone } from './reconcile.js';
@@ -15,7 +15,8 @@ const NO_RESULT_TEXT = '[wingman] the run ended without a result message (superv
 const ORPHAN_DRAIN_MS = 3500;
 
 const WAIT_USAGE = 'usage: wingman wait <run_id> [--timeout-ms N] [--poll-ms N] [--grace-ms N]';
-const GC_USAGE = 'usage: wingman gc [--older-than-days N] [--dry-run]';
+const GC_USAGE =
+  'usage: wingman gc [--older-than-days N] [--dry-run]\n       wingman gc --branches [--older-than-days N] [--yes [--force]]\n       gc --branches runs instead of the normal retention pass, not after it';
 
 class UsageError extends Error {}
 
@@ -119,6 +120,7 @@ function endDeadRun(id: string, raw: Record<string, unknown>): string {
     if (!existsSync(join(runDir(id), 'result.md'))) writeResult(id, NO_RESULT_TEXT);
     current.status = 'failed_no_report';
     current.exit_code = null;
+    current.failure_reason = 'other';
     current.finished_at =
       typeof current.finished_at === 'string' ? current.finished_at : new Date().toISOString();
     writeAtomic(join(runDir(id), 'meta.json'), `${JSON.stringify(current, null, 2)}\n`);
@@ -176,15 +178,46 @@ async function waitCommand(args: string[]): Promise<number> {
   }
 }
 
+async function branchesCommand(
+  olderThanDays: number,
+  yes: boolean,
+  force: boolean,
+): Promise<number> {
+  const list = await runBranchGc({ olderThanDays, yes, force });
+  for (const c of list) {
+    const note = c.note === undefined ? '' : `: ${c.note}`;
+    process.stdout.write(
+      `${c.action} ${c.state} ${c.branch} (run ${c.run_id}, ${c.repo})${note}\n`,
+    );
+  }
+  const count = (action: string): number => list.filter((c) => c.action === action).length;
+  process.stdout.write(
+    yes
+      ? `wingman gc --branches: deleted ${count('deleted')}, kept ${count('kept_unmerged')} unmerged, failed ${count('failed')}\n`
+      : `wingman gc --branches (dry run): would delete ${count('would_delete')}, keep ${count('kept_unmerged')} unmerged; pass --yes to delete${count('kept_unmerged') > 0 ? ' and --force for the unmerged ones' : ''}\n`,
+  );
+  return count('failed') > 0 ? 1 : 0;
+}
+
 async function gcCommand(args: string[]): Promise<number> {
   let olderThanDays = DEFAULT_OLDER_THAN_DAYS;
   let dryRun = false;
+  let branches = false;
+  let yes = false;
+  let force = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === '--dry-run') dryRun = true;
+    else if (a === '--branches') branches = true;
+    else if (a === '--yes') yes = true;
+    else if (a === '--force') force = true;
     else if (a === '--older-than-days') olderThanDays = numberOption(a, args[++i]);
     else throw new UsageError(`unexpected argument ${a}\n${GC_USAGE}`);
   }
+  if ((yes || force) && !branches) {
+    throw new UsageError(`--yes and --force go with --branches\n${GC_USAGE}`);
+  }
+  if (branches) return branchesCommand(olderThanDays, yes && !dryRun, force);
   const r = await runGc({ olderThanDays, dryRun });
   const kept =
     r.runsUnreadable > 0

@@ -153,8 +153,16 @@ function indexOfAccount(registry: Registry, id: string): number {
 
 export const RATE_LIMIT_REASON = 'rate_limit';
 
-/** Marks an account limited until `until`; refuses a disabled (or unknown-status) account. */
-export async function markLimited(id: string, until: Date, reason?: string): Promise<void> {
+/**
+ * Marks an account limited until `until`; refuses a disabled (or unknown-status) account. With
+ * `keepLater`, a later limit already on the account stays, so a short guess cannot shorten it.
+ */
+export async function markLimited(
+  id: string,
+  until: Date,
+  reason?: string,
+  keepLater = false,
+): Promise<void> {
   const registry = await loadAccounts();
   const i = indexOfAccount(registry, id);
   const account = registry.accounts[i]!;
@@ -165,6 +173,8 @@ export async function markLimited(id: string, until: Date, reason?: string): Pro
   ) {
     throw new Error(`Account "${id}" is ${account.status}; enable it before marking it limited`);
   }
+  const existing = Date.parse(account.limited_until ?? '');
+  if (keepLater && account.status === RATE_LIMITED && existing > until.getTime()) return;
   const entry: Account = { ...account, status: RATE_LIMITED, limited_until: until.toISOString() };
   if (reason === undefined) delete entry.limited_reason;
   else entry.limited_reason = reason;

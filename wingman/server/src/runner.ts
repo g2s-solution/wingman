@@ -28,7 +28,14 @@ import {
 } from './guard.js';
 import { runDir, wingmanHome } from './paths.js';
 import { breakerConfig, isAccountFailure, tripBreaker } from './breaker.js';
-import { assertModelName, recordRateLimit, resolveModel } from './registry.js';
+import { classifyFailure, isLimitReason, limitDurationMs, type FailureReason } from './failure.js';
+import {
+  assertModelName,
+  markLimited,
+  RATE_LIMIT_REASON,
+  recordRateLimit,
+  resolveModel,
+} from './registry.js';
 import {
   appendEvent,
   createRun,
@@ -133,6 +140,8 @@ interface SupervisorPayload {
 export interface Outcome {
   status: RunStatus;
   text: string;
+  /** Set for failed, failed_no_report and rate_limited. */
+  reason?: FailureReason;
 }
 
 export function mapOutcome(input: {
@@ -152,16 +161,22 @@ export function mapOutcome(input: {
     return {
       status: 'failed',
       text: `[wingman] agent exceeded the time limit and was killed (${exit})`,
+      reason: 'timeout',
     };
   }
   if (!finished) {
     const detail = input.spawnError ? `could not start: ${input.spawnError}` : exit;
     if (rateRejected) {
-      return { status: 'rate_limited', text: `[wingman] rate limited before a result (${detail})` };
+      return {
+        status: 'rate_limited',
+        text: `[wingman] rate limited before a result (${detail})`,
+        reason: 'rate_limit',
+      };
     }
     return {
       status: 'failed_no_report',
       text: `[wingman] agent ended without a result message (${detail})`,
+      reason: input.spawnError ? 'spawn' : 'other',
     };
   }
   if (finished.max_turns) {
@@ -174,8 +189,18 @@ export function mapOutcome(input: {
   }
   const text = finished.result ?? '';
   if (finished.is_error || (!killedAfterResult && exitCode !== null && exitCode !== 0)) {
-    if (rateRejected) return { status: 'rate_limited', text };
-    return { status: 'failed', text };
+    const found = classifyFailure(text);
+    // a report of a run that merely exited nonzero is the task's text, even when it mentions a limit
+    const reason = finished.is_error || !isLimitReason(found) ? found : 'other';
+    // a 429 or quota error arrives as an error result without any rate_limit_event
+    if (rateRejected || isLimitReason(reason)) {
+      return {
+        status: 'rate_limited',
+        text,
+        reason: isLimitReason(reason) ? reason : 'rate_limit',
+      };
+    }
+    return { status: 'failed', text, reason };
   }
   if ((input.provider ?? 'claude') === 'claude' && reportsPluginChange(text))
     return { status: 'needs_caller', text };
@@ -202,6 +227,7 @@ export function flagGuardrail(outcome: Outcome, changed: GuardrailChange[]): Out
   const what = changed.map((c) => CHANGE_NOTES[c]).join(' and ');
   const note = `[wingman] guardrail: ${what} changed while this run was active (the run, or you, moved it). Review with git before trusting this result.`;
   return {
+    ...outcome,
     status: CLEAN_STATUSES.includes(outcome.status) ? 'needs_caller' : outcome.status,
     text: `${outcome.text}\n\n${note}`,
   };
@@ -429,8 +455,18 @@ export async function runSupervisor(runId: string): Promise<void> {
   };
   if (sessionRateLimit) patch.rate_limit = sessionRateLimit;
   // before the status flips, so a caller that sees `rate_limited` also sees the account limited
+  if (outcome.reason !== undefined) patch.failure_reason = outcome.reason;
   if (outcome.status === 'rate_limited') {
-    await recordRateLimit(current.account, rejectedRateLimit);
+    const recorded = await recordRateLimit(current.account, rejectedRateLimit);
+    if (!recorded && !rateRejected) {
+      // limited by its error text alone: no rate_limit_event told us when it resets
+      await markLimited(
+        current.account,
+        new Date(Date.now() + limitDurationMs(outcome.text)),
+        RATE_LIMIT_REASON,
+        true,
+      ).catch(() => undefined);
+    }
   } else if (outcome.status === 'failed' || outcome.status === 'failed_no_report') {
     const scope = isAccountFailure({ timedOut, spawnError, text: outcome.text })
       ? 'account'
@@ -487,7 +523,7 @@ export function maybeRunSupervisor(argv: string[] = process.argv): boolean {
         `supervisor failed: ${err instanceof Error ? err.message : String(err)}\n`,
       );
       try {
-        updateStatus(runId, 'failed_no_report', { exit_code: null });
+        updateStatus(runId, 'failed_no_report', { exit_code: null, failure_reason: 'other' });
       } catch {
         // already terminal or run missing
       }
@@ -525,7 +561,7 @@ function launchSupervisor(
   }
   child.on('error', () => {
     try {
-      updateStatus(meta.id, 'failed_no_report');
+      updateStatus(meta.id, 'failed_no_report', { failure_reason: 'spawn' });
     } catch {
       // already terminal
     }
@@ -782,7 +818,7 @@ function spawnRun(
     if (lockPath) setLockOwner(lockPath, pid);
   } catch (err) {
     try {
-      updateStatus(meta.id, 'failed_no_report');
+      updateStatus(meta.id, 'failed_no_report', { failure_reason: 'spawn' });
     } catch {
       // already terminal
     }

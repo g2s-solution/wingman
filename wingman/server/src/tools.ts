@@ -17,8 +17,11 @@ import {
   targetsFor,
 } from './registry.js';
 import { reconcile } from './reconcile.js';
+import { denialHint } from './denial.js';
 import {
+  cleanupPending,
   listRuns,
+  modifyMeta,
   readMeta,
   runSummary,
   RESULT_PAGE_CHARS,
@@ -98,14 +101,6 @@ async function alternativesTo(
   } catch {
     return [];
   }
-}
-
-const DENIED_HEADS_MAX = 5;
-
-function denialHint(denials: string[]): string | undefined {
-  const heads = [...new Set(denials)].slice(0, DENIED_HEADS_MAX);
-  if (heads.length === 0) return undefined;
-  return `The run was denied: ${heads.join(', ')}. Fix the prompt (the run starts in the worktree root: no cd, no git -C, npm run <script> not npx) or start a new run with another preset.`;
 }
 
 const DIFF_STAT_MAX = 2000;
@@ -197,7 +192,7 @@ const startInput = {
     .min(1)
     .optional()
     .describe(
-      'Tool preset: "readonly" (default), "edit-files" (changes files and commits; runs only git and date) or "edit" (also runs node and npm: arbitrary code).',
+      'Tool preset: "readonly" (default), "edit-files" (changes files and commits; runs only git and date in Bash, files are read and changed with the Read, Grep, Glob, Edit and Write tools) or "edit" (also runs node, npm and cat, grep, ls, head, tail, wc and diff: arbitrary code).',
     ),
   allowed_tools: z
     .array(z.string().min(1).max(300).regex(TOOL_ITEM, 'invalid tool rule'))
@@ -251,9 +246,10 @@ export function createHandlers(deps: ServerDeps = {}) {
   const withHint = async (
     payload: Json,
     run: { status: string; account: string; permission_denials?: string[] },
+    preset?: string,
   ): Promise<Json> => {
     if (run.status === 'partial' || run.status === 'no_status') {
-      const hint = denialHint(run.permission_denials ?? []);
+      const hint = denialHint(run.permission_denials ?? [], preset);
       return hint === undefined ? payload : { ...payload, hint };
     }
     if (run.status !== 'rate_limited') return payload;
@@ -308,9 +304,9 @@ export function createHandlers(deps: ServerDeps = {}) {
     },
 
     async status(input: { run_id: string }): Promise<Json> {
-      loadMeta(input.run_id);
+      const meta = loadMeta(input.run_id);
       const { result, ...summary } = runSummary(input.run_id);
-      return withHint({ ...summary, has_result: result !== null }, summary);
+      return withHint({ ...summary, has_result: result !== null }, summary, meta.preset);
     },
 
     async result(input: { run_id: string; offset?: number; limit?: number }): Promise<Json> {
@@ -327,7 +323,7 @@ export function createHandlers(deps: ServerDeps = {}) {
         ...(input.offset !== undefined ? { offset: input.offset } : {}),
         ...(input.limit !== undefined ? { limit: input.limit } : {}),
       });
-      return withHint({ ...summary }, summary);
+      return withHint({ ...summary }, summary, meta.preset);
     },
 
     async accounts(): Promise<Json> {
@@ -355,6 +351,8 @@ export function createHandlers(deps: ServerDeps = {}) {
           account: m.account,
           status: m.status,
           ...(m.branch !== undefined ? { branch: m.branch } : {}),
+          ...(m.failure_reason !== undefined ? { failure_reason: m.failure_reason } : {}),
+          ...(cleanupPending(m) ? { cleanup_pending: true } : {}),
           created_at: m.created_at,
         }));
       return { runs };
@@ -377,6 +375,11 @@ export function createHandlers(deps: ServerDeps = {}) {
       }
       const stat = input.action === 'accept' ? await diffStat(meta) : undefined;
       await removeWorktree(meta.id);
+      modifyMeta(meta.id, (current) => ({
+        ...current,
+        cleaned_at: new Date().toISOString(),
+        cleaned_action: input.action,
+      }));
       const accepted: Json = {};
       if (input.action === 'accept') {
         if (meta.run_branch === undefined) {
@@ -419,7 +422,7 @@ export function buildServer(deps: ServerDeps = {}): McpServer {
   server.registerTool(
     'wingman_start',
     {
-      description: `Start a one-shot detached run of Claude Code on another registered account (random active one when account is omitted); to give more work, start a new run. Returns run_id, account and status only. Presets: "readonly" (default), "edit-files" (edits files and commits; runs only git and date) and "edit" (also runs node and npm). The preset "edit" runs arbitrary code under the target account and the deny rules are advisory, not a sandbox. The deny rules, the push ban and the plugin ban are enforced for Claude accounts only; OpenCode gets a per-run permission config and Codex only a sandbox flag plus the prompt, so for non-Claude accounts prefer "readonly" or review the run branch more carefully; "setup" is an arbitrary shell command run as the caller's user, outside the presets. Worktree: a readonly run executes in cwd by default (sees uncommitted changes, no branch, no cleanup needed); edit presets get a fresh worktree and a run branch. Pass worktree:true for a readonly run that must read the committed HEAD while you keep editing, needs setup or installed dependencies, runs alongside others in the same repo, or must not see your uncommitted changes. Then run bin/wingman-wait <run_id> in the background and call wingman_result. ${LOGS_WARNING}`,
+      description: `Start a one-shot detached run of Claude Code on another registered account (random active one when account is omitted); to give more work, start a new run. Returns run_id, account and status only. Presets: "readonly" (default), "edit-files" (edits files and commits; Bash runs only git and date) and "edit" (also runs node, npm and cat, grep, ls, head, tail, wc, diff). The preset "edit" runs arbitrary code under the target account and the deny rules are advisory, not a sandbox. The deny rules, the push ban and the plugin ban are enforced for Claude accounts only; OpenCode gets a per-run permission config and Codex only a sandbox flag plus the prompt, so for non-Claude accounts prefer "readonly" or review the run branch more carefully; "setup" is an arbitrary shell command run as the caller's user, outside the presets. Worktree: a readonly run executes in cwd by default (sees uncommitted changes, no branch, no cleanup needed); edit presets get a fresh worktree and a run branch. Pass worktree:true for a readonly run that must read the committed HEAD while you keep editing, needs setup or installed dependencies, runs alongside others in the same repo, or must not see your uncommitted changes. Brief: the run has no env, sed, python3, heredocs, and (unless the preset is "edit") no cat, grep, ls or find, so do not ask for them; name Read, Grep, Glob, Edit and Write instead, and keep the brief under about 3000 characters. When an account is rate limited, pass another as "account". Then run bin/wingman-wait <run_id> in the background and call wingman_result, then wingman_cleanup. ${LOGS_WARNING}`,
       inputSchema: strictInput('wingman_start', startInput),
     },
     wrap(h.start),
@@ -427,7 +430,7 @@ export function buildServer(deps: ServerDeps = {}): McpServer {
   server.registerTool(
     'wingman_status',
     {
-      description: `Masked status of a run (no report text). ${LOGS_WARNING}`,
+      description: `Masked status of a run (no report text), with failure_reason for a failed or rate_limited run. ${LOGS_WARNING}`,
       inputSchema: strictInput('wingman_status', runIdInput),
     },
     wrap(h.status),
@@ -468,7 +471,8 @@ export function buildServer(deps: ServerDeps = {}): McpServer {
   server.registerTool(
     'wingman_list',
     {
-      description: 'List recent runs: id, account, status, branch, created_at.',
+      description:
+        'List recent runs: id, account, status, branch, created_at, failure_reason (failed and rate_limited runs) and cleanup_pending (a finished run whose worktree or run branch still awaits wingman_cleanup).',
       inputSchema: strictInput('wingman_list', {
         limit: z.number().int().positive().max(LIST_MAX).optional(),
       }),
@@ -488,7 +492,7 @@ export function buildServer(deps: ServerDeps = {}): McpServer {
     'wingman_cleanup',
     {
       description:
-        'Remove the worktree and lock of a finished run; the run branch, when the run has one, is kept. Refused while running. "accept" on a run with a branch also returns run_branch and diff_stat (git diff --stat, never the diff): review the diff before merging. For a run without a branch (readonly) accept and discard are equivalent.',
+        'Remove the worktree and lock of a finished run and mark it cleaned (wingman_result and wingman_status report cleanup_pending until then); the run branch, when the run has one, is kept. Refused while running. "accept" on a run with a branch also returns run_branch and diff_stat (git diff --stat, never the diff): review the diff before merging. For a run without a branch (readonly) accept and discard are equivalent.',
       inputSchema: strictInput('wingman_cleanup', {
         ...runIdInput,
         action: z.enum(['accept', 'discard']),

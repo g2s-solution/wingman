@@ -27,7 +27,7 @@ const denials = (list: unknown[]): string[] => {
 };
 
 describe('denied commands in the adapter', () => {
-  it('keeps the tool name, plus two masked words for Bash', () => {
+  it('keeps the tool name, plus only the first word for Bash', () => {
     expect(
       denials([
         { tool_name: 'Bash', tool_input: { command: 'cd /work/tree && npm test --flag value' } },
@@ -37,7 +37,7 @@ describe('denied commands in the adapter', () => {
         { tool_name: 'Bash', tool_input: { command: '   ' } },
         { tool_name: 'Bash', tool_input: 'not an object' },
       ]),
-    ).toEqual(['Bash(cd /work/tree)', 'Bash(npx vitest)', 'WebFetch', 'Bash', 'Bash', 'Bash']);
+    ).toEqual(['Bash(cd)', 'Bash(npx)', 'WebFetch', 'Bash', 'Bash', 'Bash']);
   });
 
   it('masks and truncates the head, never reports later words', () => {
@@ -50,7 +50,7 @@ describe('denied commands in the adapter', () => {
     expect(masked).not.toContain('--data');
     expect(long!.length).toBeLessThan(100);
     expect(long).toContain('truncated');
-    expect(later).toBe('Bash(echo hi)');
+    expect(later).toBe('Bash(echo)');
   });
 
   it('masks a credential that is one of the first two words', () => {
@@ -68,6 +68,14 @@ describe('guard prompt and default max_turns', () => {
     expect(rule).toMatch(/already in the worktree root/);
     expect(rule).toMatch(/never cd and never use git -C/);
     expect(rule).toMatch(/npm run <script>, not npx/);
+    expect(rule).toMatch(
+      /Change files with the Edit and Write tools, not with sed, python, node, tee or heredocs/,
+    );
+    expect(
+      guardPrompt('codex')
+        .split('\n')
+        .find((l) => l.startsWith('5. ')),
+    ).toMatch(/your file-editing tool/);
     expect(lines.at(-1)).toMatch(/^6\. Always end with a final report/);
   });
 
@@ -317,8 +325,9 @@ describe('result hints and paging', () => {
       );
       expect(hint, name).not.toContain('Bash(rm -rf)');
       expect(hint.match(/Bash\(cd \/w\)/g), name).toHaveLength(1);
-      expect(hint, name).toMatch(/no cd, no git -C, npm run <script> not npx/);
-      expect(hint, name).toMatch(/another preset/);
+      expect(hint, name).toMatch(/already starts in its working directory/);
+      expect(hint, name).toMatch(/Use npm run <script>, not npx/);
+      expect(hint.length, name).toBeLessThanOrEqual(400);
     }
   });
 
@@ -332,10 +341,10 @@ describe('result hints and paging', () => {
       prompt_chars: 1,
     });
     writeResult(meta.id, 'report without a status line');
-    updateStatus(meta.id, 'no_status', { permission_denials: ['Bash(find /)'] });
+    updateStatus(meta.id, 'no_status', { permission_denials: ['Bash(find)'] });
     const res = await call(client, 'wingman_result', { run_id: meta.id });
     expect(res.data.status).toBe('no_status');
-    expect(res.data.hint as string).toContain('Bash(find /)');
+    expect(res.data.hint as string).toContain('Bash(find)');
   });
 
   it('adds no denial hint when partial has none or the run is done', async () => {
@@ -418,6 +427,54 @@ describe('cleanup accept', () => {
       'run_id',
       'worktree_removed',
     ]);
+  });
+
+  it('result, status and list remind about a run that is not cleaned up, until it is', async () => {
+    await register(launcher('ok').command);
+    const client = await connect();
+    const repo = makeRepo('feat/r');
+    const started = await call(client, 'wingman_start', {
+      account: 'target',
+      prompt: 'do it',
+      cwd: repo,
+      preset: 'edit',
+    });
+    const id = started.data.run_id as string;
+    await settle(id);
+    for (const name of ['wingman_result', 'wingman_status']) {
+      const res = await call(client, name, { run_id: id });
+      expect(res.data, name).toMatchObject({ cleanup_pending: true });
+      expect(res.data.next as string, name).toMatch(/wingman_cleanup with accept or discard/);
+    }
+    const listed = await call(client, 'wingman_list', {});
+    expect((listed.data.runs as { id: string; cleanup_pending?: boolean }[])[0]).toMatchObject({
+      id,
+      cleanup_pending: true,
+    });
+
+    await call(client, 'wingman_cleanup', { run_id: id, action: 'accept' });
+    expect(readMeta(id)).toMatchObject({ cleaned_action: 'accept' });
+    for (const name of ['wingman_result', 'wingman_status']) {
+      const res = await call(client, name, { run_id: id });
+      expect(res.data, name).not.toHaveProperty('cleanup_pending');
+      expect(res.data, name).not.toHaveProperty('next');
+    }
+    const after = await call(client, 'wingman_list', {});
+    expect((after.data.runs as Record<string, unknown>[])[0]).not.toHaveProperty('cleanup_pending');
+  });
+
+  it('a readonly run in cwd has nothing to clean up, and a running run is not reminded', async () => {
+    await register(launcher('ok').command);
+    const client = await connect();
+    const started = await call(client, 'wingman_start', {
+      account: 'target',
+      prompt: 'look',
+      cwd: makeRepo('feat/q'),
+    });
+    const id = started.data.run_id as string;
+    await settle(id);
+    const res = await call(client, 'wingman_result', { run_id: id });
+    expect(res.data).not.toHaveProperty('cleanup_pending');
   });
 
   it('accept on a readonly run says it is equivalent to discard, without an error', async () => {

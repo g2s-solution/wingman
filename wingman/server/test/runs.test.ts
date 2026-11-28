@@ -239,13 +239,17 @@ describe('runs', () => {
     updateStatus(meta.id, 'rate_limited', {
       permission_denials: ['Bash'],
       rate_limit: { status: 'limited', resetsAt: 5 },
+      failure_reason: 'quota',
     });
     const s = runSummary(meta.id);
     expect(Object.keys(s).sort()).toEqual(
       [
         'account',
         'branch',
+        'cleanup_pending',
         'created_at',
+        'failure_reason',
+        'next',
         'finished_at',
         'id',
         'permission_denials',

@@ -48,7 +48,7 @@ export function reconcile(meta: RunMeta, opts: ReconcileOptions = {}): RunMeta {
     writeResult(meta.id, '[wingman] the run ended without a result message (supervisor gone)');
   }
   try {
-    return updateStatus(meta.id, 'failed_no_report', { exit_code: null });
+    return updateStatus(meta.id, 'failed_no_report', { exit_code: null, failure_reason: 'other' });
   } catch {
     return readMeta(meta.id);
   }

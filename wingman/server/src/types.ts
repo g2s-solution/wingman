@@ -1,3 +1,5 @@
+import type { FailureReason } from './failure.js';
+
 export interface Account {
   id: string;
   label: string;
@@ -85,6 +87,11 @@ export interface RunMeta {
   exit_code?: number | null;
   /** Set on a failed run: 'account' for a spawn or login error, 'run' for anything else. Only 'account' feeds the failure breaker. */
   failure_scope?: 'account' | 'run';
+  /** Enum cause of a failed, failed_no_report or rate_limited run; never the error text. Absent in older runs. */
+  failure_reason?: FailureReason;
+  /** Set by wingman_cleanup; a terminal run with a worktree or run branch and no value still awaits cleanup. */
+  cleaned_at?: string;
+  cleaned_action?: 'accept' | 'discard';
   permission_denials: string[];
   rate_limit?: RateLimitInfo;
   depth: number;

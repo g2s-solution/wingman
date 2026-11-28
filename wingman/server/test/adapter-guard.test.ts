@@ -16,7 +16,9 @@ const account: Account = {
   provider: 'claude',
   command: '/bin/launcher',
 };
-const NOT_IN_EDIT_FILES = ['Agent', 'Skill', 'Bash(node:*)', 'Bash(npm:*)'];
+const READS = ['cat', 'grep', 'ls', 'head', 'tail', 'wc', 'diff'].map((c) => `Bash(${c}:*)`);
+const NEVER_ALLOWED = ['find', 'sort', 'mkdir'].map((c) => `Bash(${c}:*)`);
+const NOT_IN_EDIT_FILES = ['Agent', 'Skill', 'Bash(node:*)', 'Bash(npm:*)', ...READS];
 const spec: StartSpec = {
   prompt: 'do it',
   cwd: '/x',
@@ -243,6 +245,7 @@ describe('guard', () => {
       'Bash(node:*)',
       'Bash(npm:*)',
       'Bash(date:*)',
+      ...READS,
     ]);
     const files = PRESETS['edit-files'].allowed;
     expect([...files].sort()).toEqual(
@@ -280,6 +283,37 @@ describe('guard', () => {
       'mcp__wingman__*',
     ]) {
       expect(deny).toContain(name);
+    }
+  });
+
+  it('only the edit preset allows plain read commands; none allows find, sort or mkdir', () => {
+    const edit = resolveTools({ preset: 'edit' }).allowed;
+    expect(edit).toEqual(expect.arrayContaining(READS));
+    // cd stays denied simply by being on no allow list
+    expect(edit).not.toContain('Bash(cd:*)');
+    for (const name of ['edit', 'edit-files', 'readonly'] as const) {
+      const { allowed } = resolveTools({ preset: name });
+      for (const rule of NEVER_ALLOWED) expect(allowed).not.toContain(rule);
+    }
+    for (const name of ['edit-files', 'readonly'] as const) {
+      const { allowed } = resolveTools({ preset: name });
+      for (const rule of READS) expect(allowed).not.toContain(rule);
+    }
+    const bash = PRESETS.readonly.allowed.filter((t) => t.startsWith('Bash('));
+    expect(bash).toEqual([
+      'Bash(git log:*)',
+      'Bash(git diff:*)',
+      'Bash(git status:*)',
+      'Bash(git show:*)',
+      'Bash(date:*)',
+    ]);
+  });
+
+  it('the deny list has no find rules and never overlaps the allow list', () => {
+    expect(baseDisallowed().filter((d) => d.startsWith('Bash(find'))).toEqual([]);
+    for (const preset of ['readonly', 'edit-files', 'edit']) {
+      const { allowed, disallowed } = resolveTools({ preset });
+      expect(allowed.filter((a) => disallowed.includes(a))).toEqual([]);
     }
   });
 

@@ -1,3 +1,4 @@
+import { classifyFailure } from './failure.js';
 import { isLimited, loadAccounts, markLimited } from './registry.js';
 import { listRuns } from './runs.js';
 import type { RunMeta } from './types.js';
@@ -12,13 +13,11 @@ const FAILURES = new Set<string>(['failed', 'failed_no_report']);
 // The same holds for a failed run that is not marked `failure_scope: 'account'`.
 const SUCCESSES = new Set<string>(['done', 'partial']);
 
-const AUTH_ERROR =
-  /not logged in|please run \/?login|login required|authentication|unauthori[sz]ed|invalid (?:api[ _-]?)?key|\b401\b|credentials|token (?:has )?expired|oauth/i;
-
 /**
  * True when a failed run ended for a reason that concerns the account: the command could not be
  * spawned, or the report reads like a login problem. A timeout is never the account's fault, and
- * any other error is the task's.
+ * any other error is the task's. A quota or rate-limit text ends the run `rate_limited` and limits
+ * the account directly, so it never reaches the breaker and is not counted here.
  */
 export function isAccountFailure(input: {
   timedOut: boolean;
@@ -26,7 +25,7 @@ export function isAccountFailure(input: {
   text: string;
 }): boolean {
   if (input.timedOut) return false;
-  return input.spawnError !== undefined || AUTH_ERROR.test(input.text);
+  return input.spawnError !== undefined || classifyFailure(input.text) === 'auth';
 }
 
 export interface BreakerConfig {

@@ -28751,13 +28751,15 @@ function indexOfAccount(registry2, id) {
   return i;
 }
 var RATE_LIMIT_REASON = "rate_limit";
-async function markLimited(id, until, reason) {
+async function markLimited(id, until, reason, keepLater = false) {
   const registry2 = await loadAccounts();
   const i = indexOfAccount(registry2, id);
   const account = registry2.accounts[i];
   if (account.status !== void 0 && account.status !== "active" && account.status !== RATE_LIMITED) {
     throw new Error(`Account "${id}" is ${account.status}; enable it before marking it limited`);
   }
+  const existing = Date.parse(account.limited_until ?? "");
+  if (keepLater && account.status === RATE_LIMITED && existing > until.getTime()) return;
   const entry = { ...account, status: RATE_LIMITED, limited_until: until.toISOString() };
   if (reason === void 0) delete entry.limited_reason;
   else entry.limited_reason = reason;
@@ -28841,6 +28843,68 @@ import {
   appendFileSync
 } from "node:fs";
 import { join as join2 } from "node:path";
+
+// src/failure.ts
+var FAILURE_REASONS = [
+  "quota",
+  "rate_limit",
+  "auth",
+  "timeout",
+  "spawn",
+  "other"
+];
+var AUTH_ERROR = /not logged in|please run \/?login|login required|authentication|unauthori[sz]ed|invalid (?:api[ _-]?)?key|\b401\b|credentials|token (?:has )?expired|oauth/i;
+var QUOTA_ERROR = /exhausted their quota|(?:daily|weekly|monthly|usage) quota|quota (?:exceeded|exhausted|reached)|out of credits|credit balance/i;
+var RATE_LIMIT_ERROR = /\(429\)|api error:?\s*429|status(?: code)?:?\s*429|\brate[ _-]?limit(?:ed)?\b|too many requests/i;
+var LIMIT_TEXT_CHARS = 1e3;
+function classifyFailure(text) {
+  if (/agent exceeded the time limit/i.test(text)) return "timeout";
+  if (/could not start:/i.test(text)) return "spawn";
+  const head = text.slice(0, LIMIT_TEXT_CHARS);
+  if (QUOTA_ERROR.test(head)) return "quota";
+  if (RATE_LIMIT_ERROR.test(head)) return "rate_limit";
+  if (AUTH_ERROR.test(text)) return "auth";
+  return "other";
+}
+function isLimitReason(reason) {
+  return reason === "quota" || reason === "rate_limit";
+}
+var UNIT_MS = {
+  d: 864e5,
+  h: 36e5,
+  m: 6e4,
+  s: 1e3
+};
+var DURATION_PART = "(\\d+(?:\\.\\d+)?)\\s*(days?|d|hours?|hrs?|h|milliseconds?|ms|minutes?|mins?|m|seconds?|secs?|s)\\b";
+var DURATION_RUN = `(?:${DURATION_PART}[\\s,]*(?:and\\s+)?)+`;
+var AFTER_KEYWORD = new RegExp(
+  `(?:resets?|retry|try again)(?:\\s+(?:again|will happen))?\\s+(?:after|in)\\s+(${DURATION_RUN})`,
+  "i"
+);
+var AFTER_IN = new RegExp(`\\bin\\s+(${DURATION_RUN})`, "i");
+function sumDuration(run) {
+  let total = 0;
+  for (const m of run.matchAll(new RegExp(DURATION_PART, "gi"))) {
+    const unit = m[2].toLowerCase();
+    total += Number(m[1]) * (/^(?:ms|millis)/.test(unit) ? 1 : UNIT_MS[unit.charAt(0)]);
+  }
+  return total;
+}
+function parseResetDuration(text) {
+  const head = text.slice(0, LIMIT_TEXT_CHARS);
+  const run = AFTER_KEYWORD.exec(head)?.[1] ?? AFTER_IN.exec(head)?.[1];
+  if (run === void 0) return void 0;
+  const ms = Math.round(sumDuration(run));
+  return ms > 0 ? Math.max(ms, 1e3) : void 0;
+}
+var DEFAULT_LIMIT_MS = 60 * 60 * 1e3;
+var LIMIT_MARGIN_MS = 60 * 1e3;
+var MAX_LIMIT_MS = 24 * 60 * 60 * 1e3 + LIMIT_MARGIN_MS;
+function limitDurationMs(text) {
+  const parsed = parseResetDuration(text);
+  const ms = parsed === void 0 ? DEFAULT_LIMIT_MS : parsed + LIMIT_MARGIN_MS;
+  return Math.min(ms, MAX_LIMIT_MS);
+}
 
 // src/mask.ts
 var MASK = "[MASKED]";
@@ -28939,6 +29003,9 @@ var metaSchema = external_exports.object({
   pid_start_time: external_exports.string().optional(),
   exit_code: external_exports.number().nullable().optional(),
   failure_scope: external_exports.enum(["account", "run"]).optional(),
+  failure_reason: external_exports.enum(FAILURE_REASONS).optional(),
+  cleaned_at: external_exports.string().optional(),
+  cleaned_action: external_exports.enum(["accept", "discard"]).optional(),
   permission_denials: external_exports.array(external_exports.string()),
   rate_limit: external_exports.object({
     status: external_exports.string().optional(),
@@ -29167,6 +29234,10 @@ function runCountsByAccount(runs = listRuns()) {
   }
   return counts;
 }
+function cleanupPending(meta3) {
+  if (!TERMINAL_STATUSES.includes(meta3.status) || meta3.cleaned_at !== void 0) return false;
+  return meta3.run_branch !== void 0 || meta3.worktree !== void 0 && existsSync(meta3.worktree);
+}
 function runSummary(id, page = {}) {
   const meta3 = readMeta(id);
   const resultPath = join2(dirOf(id), "result.md");
@@ -29200,6 +29271,12 @@ function runSummary(id, page = {}) {
   if (meta3.run_branch !== void 0) summary.run_branch = meta3.run_branch;
   if (meta3.finished_at !== void 0) summary.finished_at = meta3.finished_at;
   if (meta3.rate_limit !== void 0) summary.rate_limit = meta3.rate_limit;
+  if (meta3.failure_reason !== void 0) summary.failure_reason = meta3.failure_reason;
+  if (cleanupPending(meta3)) {
+    summary.cleanup_pending = true;
+    const next = "call wingman_cleanup with accept or discard";
+    summary.next = summary.next === void 0 ? next : `${summary.next}; ${next}`;
+  }
   return summary;
 }
 
@@ -29606,7 +29683,7 @@ import { homedir as homedir4 } from "node:os";
 import { delimiter, isAbsolute as isAbsolute2, join as join5, resolve as resolve5 } from "node:path";
 
 // package.json
-var package_default = { version: "0.5.11" };
+var package_default = { version: "0.5.12" };
 
 // src/doctor.ts
 var SHARED_ITEMS = [
@@ -30195,7 +30272,7 @@ function reconcile(meta3, opts = {}) {
     writeResult(meta3.id, "[wingman] the run ended without a result message (supervisor gone)");
   }
   try {
-    return updateStatus(meta3.id, "failed_no_report", { exit_code: null });
+    return updateStatus(meta3.id, "failed_no_report", { exit_code: null, failure_reason: "other" });
   } catch {
     return readMeta(meta3.id);
   }
@@ -30553,6 +30630,55 @@ async function runGc(opts = {}) {
     locksRemoved: removeStaleLocks(dryRun, removedIds)
   };
 }
+function isRunBranchOf(meta3, branch) {
+  return branch === `wingman/${meta3.id}` || branch.endsWith(`-wm-${meta3.id}`);
+}
+async function runBranchGc(opts = {}) {
+  const maxAgeMs = (opts.olderThanDays ?? DEFAULT_OLDER_THAN_DAYS) * DAY_MS;
+  const now = Date.now();
+  const out = [];
+  for (const meta3 of listRuns()) {
+    const { repo, run_branch: branch, cleaned_at: cleaned } = meta3;
+    if (!TERMINAL_STATUSES.includes(meta3.status) || repo === void 0) continue;
+    if (branch === void 0 || cleaned === void 0 || !isRunBranchOf(meta3, branch)) continue;
+    const at = Date.parse(cleaned);
+    if (!Number.isFinite(at) || now - at <= maxAgeMs) continue;
+    if (meta3.branch === branch) {
+      out.push({
+        run_id: meta3.id,
+        repo,
+        branch,
+        state: "unmerged",
+        action: "skipped",
+        note: "branch is the caller branch"
+      });
+      continue;
+    }
+    const git2 = (args) => defaultExec2("git", args, { cwd: repo, env: withoutProxy(process.env), timeoutMs: 3e4 });
+    if ((await git2(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])).code !== 0) {
+      continue;
+    }
+    const merged = meta3.branch !== void 0 && (await git2([
+      "merge-base",
+      "--is-ancestor",
+      `refs/heads/${branch}`,
+      `refs/heads/${meta3.branch}`
+    ])).code === 0;
+    const entry = {
+      run_id: meta3.id,
+      repo,
+      branch,
+      state: merged ? "merged" : "unmerged",
+      action: "would_delete"
+    };
+    if (!merged && !opts.force) entry.action = "kept_unmerged";
+    else if (opts.yes) {
+      entry.action = (await git2(["branch", "-D", "--", branch])).code === 0 ? "deleted" : "failed";
+    }
+    out.push(entry);
+  }
+  return out;
+}
 function runExists(runId, removedRuns) {
   return RUN_ID2.test(runId) && !removedRuns.has(runId) && existsSync4(runDir(runId));
 }
@@ -30586,7 +30712,7 @@ var COMMANDS = ["wait", "gc", "accounts", "doctor"];
 var NO_RESULT_TEXT = "[wingman] the run ended without a result message (supervisor gone)";
 var ORPHAN_DRAIN_MS = 3500;
 var WAIT_USAGE = "usage: wingman wait <run_id> [--timeout-ms N] [--poll-ms N] [--grace-ms N]";
-var GC_USAGE = "usage: wingman gc [--older-than-days N] [--dry-run]";
+var GC_USAGE = "usage: wingman gc [--older-than-days N] [--dry-run]\n       wingman gc --branches [--older-than-days N] [--yes [--force]]\n       gc --branches runs instead of the normal retention pass, not after it";
 var UsageError = class extends Error {
 };
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -30673,6 +30799,7 @@ function endDeadRun(id, raw) {
     if (!existsSync5(join9(runDir(id), "result.md"))) writeResult(id, NO_RESULT_TEXT);
     current2.status = "failed_no_report";
     current2.exit_code = null;
+    current2.failure_reason = "other";
     current2.finished_at = typeof current2.finished_at === "string" ? current2.finished_at : (/* @__PURE__ */ new Date()).toISOString();
     writeAtomic2(join9(runDir(id), "meta.json"), `${JSON.stringify(current2, null, 2)}
 `);
@@ -30724,16 +30851,44 @@ async function waitCommand(args) {
     await sleep(pollMs);
   }
 }
+async function branchesCommand(olderThanDays, yes, force) {
+  const list2 = await runBranchGc({ olderThanDays, yes, force });
+  for (const c of list2) {
+    const note = c.note === void 0 ? "" : `: ${c.note}`;
+    process.stdout.write(
+      `${c.action} ${c.state} ${c.branch} (run ${c.run_id}, ${c.repo})${note}
+`
+    );
+  }
+  const count = (action) => list2.filter((c) => c.action === action).length;
+  process.stdout.write(
+    yes ? `wingman gc --branches: deleted ${count("deleted")}, kept ${count("kept_unmerged")} unmerged, failed ${count("failed")}
+` : `wingman gc --branches (dry run): would delete ${count("would_delete")}, keep ${count("kept_unmerged")} unmerged; pass --yes to delete${count("kept_unmerged") > 0 ? " and --force for the unmerged ones" : ""}
+`
+  );
+  return count("failed") > 0 ? 1 : 0;
+}
 async function gcCommand(args) {
   let olderThanDays = DEFAULT_OLDER_THAN_DAYS;
   let dryRun = false;
+  let branches = false;
+  let yes = false;
+  let force = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--dry-run") dryRun = true;
+    else if (a === "--branches") branches = true;
+    else if (a === "--yes") yes = true;
+    else if (a === "--force") force = true;
     else if (a === "--older-than-days") olderThanDays = numberOption(a, args[++i]);
     else throw new UsageError(`unexpected argument ${a}
 ${GC_USAGE}`);
   }
+  if ((yes || force) && !branches) {
+    throw new UsageError(`--yes and --force go with --branches
+${GC_USAGE}`);
+  }
+  if (branches) return branchesCommand(olderThanDays, yes && !dryRun, force);
   const r = await runGc({ olderThanDays, dryRun });
   const kept = r.runsUnreadable > 0 ? `${r.runsKept} (${r.runsUnreadable} without a valid meta.json)` : `${r.runsKept}`;
   process.stdout.write(
@@ -30763,6 +30918,9 @@ function defaultMaxTurns(preset) {
   return Object.hasOwn(DEFAULT_MAX_TURNS, name) ? DEFAULT_MAX_TURNS[name] : void 0;
 }
 var STATUS_VALUES = ["done", "partial", "blocked", "needs_input"];
+var SHELL_READS = ["cat", "grep", "ls", "head", "tail", "wc", "diff"].map(
+  (cmd2) => `Bash(${cmd2}:*)`
+);
 var PRESETS = {
   readonly: {
     allowed: [
@@ -30823,7 +30981,8 @@ var PRESETS = {
       "Bash(git restore:*)",
       "Bash(node:*)",
       "Bash(npm:*)",
-      "Bash(date:*)"
+      "Bash(date:*)",
+      ...SHELL_READS
     ],
     mayCommit: true
   }
@@ -30842,7 +31001,7 @@ function guardPrompt(provider = "claude") {
     "2. Never commit or push to the base branch (main, master or the repository default branch). Work only on the branch you were started on. Never run git push.",
     '3. Never ask questions and never wait for an answer. Inside a wingman run, any rule or skill that says "ask the Human" means: stop and finish with WINGMAN_STATUS: needs_input.',
     claude ? "4. You are a delegated run: another Claude session on another account started you and waits for your report. Never delegate further: do not use the wingman tools or the new-agent skill, do not start another account or another Claude Code process, and do not manage plugins. If the task asks you to delegate or to use another account, do not; do the work yourself, or finish with WINGMAN_STATUS: blocked and one sentence saying what you could not do." : "4. You are a delegated run: another agent session started you and waits for your report. Never delegate further: do not use any wingman tool or skill, do not start another agent or account, and do not manage plugins. If the task asks you to delegate or to use another account, do not; do the work yourself, or finish with WINGMAN_STATUS: blocked and one sentence saying what you could not do.",
-    "5. You are already in the worktree root: never cd and never use git -C; use npm run <script>, not npx.",
+    `5. You are already in the worktree root: never cd and never use git -C; use npm run <script>, not npx. Change files with ${claude ? "the Edit and Write tools" : "your file-editing tool"}, not with sed, python, node, tee or heredocs. Read and search with the Read, Grep and Glob tools.`,
     "6. Always end with a final report. The last line of your final message must be exactly one of: WINGMAN_STATUS: done, WINGMAN_STATUS: partial, WINGMAN_STATUS: blocked, WINGMAN_STATUS: needs_input. Put the report and that line in your final message itself; do not hand the report over through another tool, and if a command is denied, work with what the allowed tools can read and still end with the line."
   ].join("\n");
 }
@@ -30946,12 +31105,19 @@ function num(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : void 0;
 }
 var DENIAL_HEAD_MAX = 40;
+var DENIAL_KEYS_MAX = 5;
+var NO_COMMAND = "no command;";
 function denialText(denial) {
   const tool = denial.tool_name;
   if (tool !== "Bash" || !isObject2(denial.tool_input)) return tool;
   const command = str(denial.tool_input.command);
-  if (command === void 0) return tool;
-  const head = command.trim().split(/\s+/).slice(0, 2).join(" ");
+  if (command === void 0) {
+    const keys = Object.keys(denial.tool_input).slice(0, DENIAL_KEYS_MAX).join(",");
+    return `Bash(${safeSummary(`${NO_COMMAND} keys: ${keys || "none"}`, DENIAL_HEAD_MAX * 2)})`;
+  }
+  const [first = "", second = ""] = command.trim().split(/\s+/);
+  const keepSecond = (first === "git" || first === "npm") && /^[a-z-]+$/.test(second);
+  const head = keepSecond ? `${first} ${second}` : first;
   if (head === "") return tool;
   return `Bash(${safeSummary(head, DENIAL_HEAD_MAX)})`;
 }
@@ -31349,10 +31515,9 @@ var DEFAULT_FAILURE_THRESHOLD = 3;
 var DEFAULT_COOLDOWN_MINUTES = 30;
 var FAILURES = /* @__PURE__ */ new Set(["failed", "failed_no_report"]);
 var SUCCESSES = /* @__PURE__ */ new Set(["done", "partial"]);
-var AUTH_ERROR = /not logged in|please run \/?login|login required|authentication|unauthori[sz]ed|invalid (?:api[ _-]?)?key|\b401\b|credentials|token (?:has )?expired|oauth/i;
 function isAccountFailure(input2) {
   if (input2.timedOut) return false;
-  return input2.spawnError !== void 0 || AUTH_ERROR.test(input2.text);
+  return input2.spawnError !== void 0 || classifyFailure(input2.text) === "auth";
 }
 var MAX_COOLDOWN_MINUTES = 7 * 24 * 60;
 function wholeNumber(raw, fallback, min, max) {
@@ -31474,17 +31639,23 @@ function mapOutcome(input2) {
   if (timedOut && !killedAfterResult) {
     return {
       status: "failed",
-      text: `[wingman] agent exceeded the time limit and was killed (${exit})`
+      text: `[wingman] agent exceeded the time limit and was killed (${exit})`,
+      reason: "timeout"
     };
   }
   if (!finished) {
     const detail = input2.spawnError ? `could not start: ${input2.spawnError}` : exit;
     if (rateRejected) {
-      return { status: "rate_limited", text: `[wingman] rate limited before a result (${detail})` };
+      return {
+        status: "rate_limited",
+        text: `[wingman] rate limited before a result (${detail})`,
+        reason: "rate_limit"
+      };
     }
     return {
       status: "failed_no_report",
-      text: `[wingman] agent ended without a result message (${detail})`
+      text: `[wingman] agent ended without a result message (${detail})`,
+      reason: input2.spawnError ? "spawn" : "other"
     };
   }
   if (finished.max_turns) {
@@ -31495,8 +31666,16 @@ function mapOutcome(input2) {
   }
   const text = finished.result ?? "";
   if (finished.is_error || !killedAfterResult && exitCode !== null && exitCode !== 0) {
-    if (rateRejected) return { status: "rate_limited", text };
-    return { status: "failed", text };
+    const found = classifyFailure(text);
+    const reason = finished.is_error || !isLimitReason(found) ? found : "other";
+    if (rateRejected || isLimitReason(reason)) {
+      return {
+        status: "rate_limited",
+        text,
+        reason: isLimitReason(reason) ? reason : "rate_limit"
+      };
+    }
+    return { status: "failed", text, reason };
   }
   if ((input2.provider ?? "claude") === "claude" && reportsPluginChange(text))
     return { status: "needs_caller", text };
@@ -31518,6 +31697,7 @@ function flagGuardrail(outcome, changed) {
   const what = changed.map((c) => CHANGE_NOTES[c]).join(" and ");
   const note = `[wingman] guardrail: ${what} changed while this run was active (the run, or you, moved it). Review with git before trusting this result.`;
   return {
+    ...outcome,
     status: CLEAN_STATUSES.includes(outcome.status) ? "needs_caller" : outcome.status,
     text: `${outcome.text}
 
@@ -31704,8 +31884,17 @@ ${commitNote}` };
     permission_denials: [...new Set(finished?.permission_denials ?? [])]
   };
   if (sessionRateLimit) patch.rate_limit = sessionRateLimit;
+  if (outcome.reason !== void 0) patch.failure_reason = outcome.reason;
   if (outcome.status === "rate_limited") {
-    await recordRateLimit(current2.account, rejectedRateLimit);
+    const recorded = await recordRateLimit(current2.account, rejectedRateLimit);
+    if (!recorded && !rateRejected) {
+      await markLimited(
+        current2.account,
+        new Date(Date.now() + limitDurationMs(outcome.text)),
+        RATE_LIMIT_REASON,
+        true
+      ).catch(() => void 0);
+    }
   } else if (outcome.status === "failed" || outcome.status === "failed_no_report") {
     const scope = isAccountFailure({ timedOut, spawnError, text: outcome.text }) ? "account" : "run";
     patch.failure_scope = scope;
@@ -31751,7 +31940,7 @@ function maybeRunSupervisor(argv = process.argv) {
 `
       );
       try {
-        updateStatus(runId, "failed_no_report", { exit_code: null });
+        updateStatus(runId, "failed_no_report", { exit_code: null, failure_reason: "other" });
       } catch {
       }
       await reapGroup();
@@ -31781,7 +31970,7 @@ function launchSupervisor(meta3, payload, env, entry) {
   }
   child.on("error", () => {
     try {
-      updateStatus(meta3.id, "failed_no_report");
+      updateStatus(meta3.id, "failed_no_report", { failure_reason: "spawn" });
     } catch {
     }
   });
@@ -32001,7 +32190,7 @@ function spawnRun(meta3, opts, adapter, spec, depth, parentEnv, lockPath, autoCo
     if (lockPath) setLockOwner(lockPath, pid);
   } catch (err) {
     try {
-      updateStatus(meta3.id, "failed_no_report");
+      updateStatus(meta3.id, "failed_no_report", { failure_reason: "spawn" });
     } catch {
     }
     releaseLocksOf(meta3.id);
@@ -40094,6 +40283,81 @@ var EMPTY_COMPLETION_RESULT = {
   }
 };
 
+// src/denial.ts
+var DENIED_HEADS_MAX = 5;
+var HINT_MAX_CHARS = 400;
+var FILE_CHANGERS = /* @__PURE__ */ new Set(["sed", "cat", "python", "python3", "node", "tee", "perl", "awk"]);
+var READERS = /* @__PURE__ */ new Set([
+  "grep",
+  "find",
+  "ls",
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "sort",
+  "mkdir",
+  "diff"
+]);
+var CALLER_ONLY = /* @__PURE__ */ new Set([
+  "glab",
+  "curl",
+  "wget",
+  "docker",
+  "env",
+  "ssh",
+  "gh",
+  "kubectl",
+  "sudo"
+]);
+var EDIT_TOOLS = /* @__PURE__ */ new Set(["Edit", "Write", "NotebookEdit"]);
+function bashWords(head) {
+  if (head === "Bash") return [];
+  const inner = /^Bash\((.*)\)$/s.exec(head)?.[1];
+  if (inner === void 0) return void 0;
+  return inner.startsWith(NO_COMMAND) ? [] : inner.split(/\s+/).filter((w) => w !== "");
+}
+function tipFor(head, preset) {
+  const words = bashWords(head);
+  if (words === void 0) {
+    return EDIT_TOOLS.has(head) ? "This preset cannot edit files; start a run with the edit-files preset." : void 0;
+  }
+  const [cmd2 = "", arg = ""] = words;
+  if (cmd2 === "") return "A Bash command was denied but its text was not recorded.";
+  if (cmd2 === "cd" || cmd2 === "git" && arg === "-C") {
+    return "The run already starts in its working directory: no cd, no git -C.";
+  }
+  if (cmd2 === "npx") return "Use npm run <script>, not npx.";
+  if (cmd2 === "git" && arg === "push") {
+    return "The preset does not allow git push; the caller must do it.";
+  }
+  if (CALLER_ONLY.has(cmd2)) {
+    return `The preset does not allow ${cmd2}; the caller must do it.`;
+  }
+  const changeFiles = "Use the Edit or Write tool to change files.";
+  if (words.some((w) => w.startsWith("<<"))) return changeFiles;
+  if (READERS.has(cmd2) && preset !== void 0) {
+    return "Use the Read, Grep and Glob tools; create or change files with Edit and Write.";
+  }
+  return FILE_CHANGERS.has(cmd2) ? changeFiles : void 0;
+}
+function denialHint(denials, preset) {
+  const heads = [...new Set(denials)].slice(0, DENIED_HEADS_MAX);
+  if (heads.length === 0) return void 0;
+  let text = `The run was denied: ${heads.join(", ")}.`;
+  const seen = /* @__PURE__ */ new Set();
+  for (const head of heads) {
+    const tip = tipFor(head, preset);
+    if (tip === void 0 || seen.has(tip)) continue;
+    seen.add(tip);
+    if (text.length + 1 + tip.length > HINT_MAX_CHARS) break;
+    text += ` ${tip}`;
+  }
+  const tail = " Fix the prompt or start a new run with another preset.";
+  if (text.length + tail.length <= HINT_MAX_CHARS) text += tail;
+  return text.slice(0, HINT_MAX_CHARS);
+}
+
 // src/strict.ts
 var SUGGEST_DISTANCE = 2;
 function distance(a, b) {
@@ -40185,12 +40449,6 @@ async function alternativesTo(env, exceptId, now) {
     return [];
   }
 }
-var DENIED_HEADS_MAX = 5;
-function denialHint(denials) {
-  const heads = [...new Set(denials)].slice(0, DENIED_HEADS_MAX);
-  if (heads.length === 0) return void 0;
-  return `The run was denied: ${heads.join(", ")}. Fix the prompt (the run starts in the worktree root: no cd, no git -C, npm run <script> not npx) or start a new run with another preset.`;
-}
 var DIFF_STAT_MAX = 2e3;
 async function diffStat(meta3) {
   if (meta3.run_branch === void 0 || meta3.branch === void 0) return void 0;
@@ -40251,7 +40509,7 @@ var startInput = {
     'Model for the run. "haiku", "sonnet" or "opus" map to the models set for that tier on the chosen account (see wingman_accounts `models`); any other value is passed to the provider as is and must be a model name that provider accepts. Omitted: the provider default. A Codex account ignores Claude-only options: `allowed_tools` and `max_turns` are refused for it.'
   ),
   preset: external_exports.string().min(1).optional().describe(
-    'Tool preset: "readonly" (default), "edit-files" (changes files and commits; runs only git and date) or "edit" (also runs node and npm: arbitrary code).'
+    'Tool preset: "readonly" (default), "edit-files" (changes files and commits; runs only git and date in Bash, files are read and changed with the Read, Grep, Glob, Edit and Write tools) or "edit" (also runs node, npm and cat, grep, ls, head, tail, wc and diff: arbitrary code).'
   ),
   allowed_tools: external_exports.array(external_exports.string().min(1).max(300).regex(TOOL_ITEM, "invalid tool rule")).max(100).optional(),
   max_turns: external_exports.number().int().positive().max(1e3).optional().describe(
@@ -40273,9 +40531,9 @@ function createHandlers(deps = {}) {
   const env = deps.env ?? process.env;
   const random = deps.random ?? Math.random;
   const now = deps.now ?? (() => /* @__PURE__ */ new Date());
-  const withHint = async (payload, run) => {
+  const withHint = async (payload, run, preset) => {
     if (run.status === "partial" || run.status === "no_status") {
-      const hint = denialHint(run.permission_denials ?? []);
+      const hint = denialHint(run.permission_denials ?? [], preset);
       return hint === void 0 ? payload : { ...payload, hint };
     }
     if (run.status !== "rate_limited") return payload;
@@ -40324,9 +40582,9 @@ function createHandlers(deps = {}) {
       };
     },
     async status(input2) {
-      loadMeta(input2.run_id);
+      const meta3 = loadMeta(input2.run_id);
       const { result, ...summary } = runSummary(input2.run_id);
-      return withHint({ ...summary, has_result: result !== null }, summary);
+      return withHint({ ...summary, has_result: result !== null }, summary, meta3.preset);
     },
     async result(input2) {
       const meta3 = loadMeta(input2.run_id);
@@ -40342,7 +40600,7 @@ function createHandlers(deps = {}) {
         ...input2.offset !== void 0 ? { offset: input2.offset } : {},
         ...input2.limit !== void 0 ? { limit: input2.limit } : {}
       });
-      return withHint({ ...summary }, summary);
+      return withHint({ ...summary }, summary, meta3.preset);
     },
     async accounts() {
       const { accounts } = await loadAccounts();
@@ -40364,6 +40622,8 @@ function createHandlers(deps = {}) {
         account: m.account,
         status: m.status,
         ...m.branch !== void 0 ? { branch: m.branch } : {},
+        ...m.failure_reason !== void 0 ? { failure_reason: m.failure_reason } : {},
+        ...cleanupPending(m) ? { cleanup_pending: true } : {},
         created_at: m.created_at
       }));
       return { runs };
@@ -40380,6 +40640,11 @@ function createHandlers(deps = {}) {
       }
       const stat = input2.action === "accept" ? await diffStat(meta3) : void 0;
       await removeWorktree(meta3.id);
+      modifyMeta(meta3.id, (current2) => ({
+        ...current2,
+        cleaned_at: (/* @__PURE__ */ new Date()).toISOString(),
+        cleaned_action: input2.action
+      }));
       const accepted = {};
       if (input2.action === "accept") {
         if (meta3.run_branch === void 0) {
@@ -40414,7 +40679,7 @@ function buildServer(deps = {}) {
   server.registerTool(
     "wingman_start",
     {
-      description: `Start a one-shot detached run of Claude Code on another registered account (random active one when account is omitted); to give more work, start a new run. Returns run_id, account and status only. Presets: "readonly" (default), "edit-files" (edits files and commits; runs only git and date) and "edit" (also runs node and npm). The preset "edit" runs arbitrary code under the target account and the deny rules are advisory, not a sandbox. The deny rules, the push ban and the plugin ban are enforced for Claude accounts only; OpenCode gets a per-run permission config and Codex only a sandbox flag plus the prompt, so for non-Claude accounts prefer "readonly" or review the run branch more carefully; "setup" is an arbitrary shell command run as the caller's user, outside the presets. Worktree: a readonly run executes in cwd by default (sees uncommitted changes, no branch, no cleanup needed); edit presets get a fresh worktree and a run branch. Pass worktree:true for a readonly run that must read the committed HEAD while you keep editing, needs setup or installed dependencies, runs alongside others in the same repo, or must not see your uncommitted changes. Then run bin/wingman-wait <run_id> in the background and call wingman_result. ${LOGS_WARNING}`,
+      description: `Start a one-shot detached run of Claude Code on another registered account (random active one when account is omitted); to give more work, start a new run. Returns run_id, account and status only. Presets: "readonly" (default), "edit-files" (edits files and commits; Bash runs only git and date) and "edit" (also runs node, npm and cat, grep, ls, head, tail, wc, diff). The preset "edit" runs arbitrary code under the target account and the deny rules are advisory, not a sandbox. The deny rules, the push ban and the plugin ban are enforced for Claude accounts only; OpenCode gets a per-run permission config and Codex only a sandbox flag plus the prompt, so for non-Claude accounts prefer "readonly" or review the run branch more carefully; "setup" is an arbitrary shell command run as the caller's user, outside the presets. Worktree: a readonly run executes in cwd by default (sees uncommitted changes, no branch, no cleanup needed); edit presets get a fresh worktree and a run branch. Pass worktree:true for a readonly run that must read the committed HEAD while you keep editing, needs setup or installed dependencies, runs alongside others in the same repo, or must not see your uncommitted changes. Brief: the run has no env, sed, python3, heredocs, and (unless the preset is "edit") no cat, grep, ls or find, so do not ask for them; name Read, Grep, Glob, Edit and Write instead, and keep the brief under about 3000 characters. When an account is rate limited, pass another as "account". Then run bin/wingman-wait <run_id> in the background and call wingman_result, then wingman_cleanup. ${LOGS_WARNING}`,
       inputSchema: strictInput("wingman_start", startInput)
     },
     wrap(h.start)
@@ -40422,7 +40687,7 @@ function buildServer(deps = {}) {
   server.registerTool(
     "wingman_status",
     {
-      description: `Masked status of a run (no report text). ${LOGS_WARNING}`,
+      description: `Masked status of a run (no report text), with failure_reason for a failed or rate_limited run. ${LOGS_WARNING}`,
       inputSchema: strictInput("wingman_status", runIdInput)
     },
     wrap(h.status)
@@ -40452,7 +40717,7 @@ function buildServer(deps = {}) {
   server.registerTool(
     "wingman_list",
     {
-      description: "List recent runs: id, account, status, branch, created_at.",
+      description: "List recent runs: id, account, status, branch, created_at, failure_reason (failed and rate_limited runs) and cleanup_pending (a finished run whose worktree or run branch still awaits wingman_cleanup).",
       inputSchema: strictInput("wingman_list", {
         limit: external_exports.number().int().positive().max(LIST_MAX).optional()
       })
@@ -40470,7 +40735,7 @@ function buildServer(deps = {}) {
   server.registerTool(
     "wingman_cleanup",
     {
-      description: 'Remove the worktree and lock of a finished run; the run branch, when the run has one, is kept. Refused while running. "accept" on a run with a branch also returns run_branch and diff_stat (git diff --stat, never the diff): review the diff before merging. For a run without a branch (readonly) accept and discard are equivalent.',
+      description: 'Remove the worktree and lock of a finished run and mark it cleaned (wingman_result and wingman_status report cleanup_pending until then); the run branch, when the run has one, is kept. Refused while running. "accept" on a run with a branch also returns run_branch and diff_stat (git diff --stat, never the diff): review the diff before merging. For a run without a branch (readonly) accept and discard are equivalent.',
       inputSchema: strictInput("wingman_cleanup", {
         ...runIdInput,
         action: external_exports.enum(["accept", "discard"])

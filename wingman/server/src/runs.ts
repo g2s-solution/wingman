@@ -19,6 +19,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { FAILURE_REASONS, type FailureReason } from './failure.js';
 import { maskSecrets, safeSummary } from './mask.js';
 import { runDir, runsDir } from './paths.js';
 import { TERMINAL_STATUSES, type RateLimitInfo, type RunMeta, type RunStatus } from './types.js';
@@ -68,6 +69,9 @@ const metaSchema = z
     pid_start_time: z.string().optional(),
     exit_code: z.number().nullable().optional(),
     failure_scope: z.enum(['account', 'run']).optional(),
+    failure_reason: z.enum(FAILURE_REASONS).optional(),
+    cleaned_at: z.string().optional(),
+    cleaned_action: z.enum(['accept', 'discard']).optional(),
     permission_denials: z.array(z.string()),
     rate_limit: z
       .object({
@@ -97,6 +101,9 @@ export interface RunSummary {
   finished_at?: string;
   permission_denials: string[];
   rate_limit?: RateLimitInfo;
+  failure_reason?: FailureReason;
+  /** True while a finished run still has a worktree or an un-cleaned run branch. */
+  cleanup_pending?: boolean;
   /** One page of the masked report, or null when the run wrote none. */
   result: string | null;
   /** Length of the whole masked report; the offsets below count into it. */
@@ -392,6 +399,14 @@ export function runCountsByAccount(runs: RunMeta[] = listRuns()): Record<string,
   return counts;
 }
 
+/** A run with a worktree on disk or a run branch that wingman_cleanup has not seen yet. Runs cleaned before `cleaned_at` existed show as pending too; cleanup is idempotent. */
+export function cleanupPending(meta: RunMeta): boolean {
+  if (!TERMINAL_STATUSES.includes(meta.status) || meta.cleaned_at !== undefined) return false;
+  return (
+    meta.run_branch !== undefined || (meta.worktree !== undefined && existsSync(meta.worktree))
+  );
+}
+
 export function runSummary(id: string, page: ResultPage = {}): RunSummary {
   const meta = readMeta(id);
   const resultPath = join(dirOf(id), 'result.md');
@@ -427,5 +442,11 @@ export function runSummary(id: string, page: ResultPage = {}): RunSummary {
   if (meta.run_branch !== undefined) summary.run_branch = meta.run_branch;
   if (meta.finished_at !== undefined) summary.finished_at = meta.finished_at;
   if (meta.rate_limit !== undefined) summary.rate_limit = meta.rate_limit;
+  if (meta.failure_reason !== undefined) summary.failure_reason = meta.failure_reason;
+  if (cleanupPending(meta)) {
+    summary.cleanup_pending = true;
+    const next = 'call wingman_cleanup with accept or discard';
+    summary.next = summary.next === undefined ? next : `${summary.next}; ${next}`;
+  }
   return summary;
 }
