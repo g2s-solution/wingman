@@ -16,10 +16,9 @@ const account: Account = {
   provider: 'claude',
   command: '/bin/launcher',
 };
-const NOT_IN_EDIT_FILES = ['Agent', 'Skill', 'Bash(node:*)', 'Bash(npm:*)'];
-const BASICS = ['cat', 'grep', 'ls', 'find', 'head', 'tail', 'wc', 'sort', 'diff', 'mkdir'].map(
-  (c) => `Bash(${c}:*)`,
-);
+const READS = ['cat', 'grep', 'ls', 'head', 'tail', 'wc', 'diff'].map((c) => `Bash(${c}:*)`);
+const NEVER_ALLOWED = ['find', 'sort', 'mkdir'].map((c) => `Bash(${c}:*)`);
+const NOT_IN_EDIT_FILES = ['Agent', 'Skill', 'Bash(node:*)', 'Bash(npm:*)', ...READS];
 const spec: StartSpec = {
   prompt: 'do it',
   cwd: '/x',
@@ -246,7 +245,7 @@ describe('guard', () => {
       'Bash(node:*)',
       'Bash(npm:*)',
       'Bash(date:*)',
-      ...BASICS,
+      ...READS,
     ]);
     const files = PRESETS['edit-files'].allowed;
     expect([...files].sort()).toEqual(
@@ -287,12 +286,18 @@ describe('guard', () => {
     }
   });
 
-  it('edit presets allow plain reads and mkdir; readonly gains no Bash rule', () => {
-    for (const name of ['edit', 'edit-files'] as const) {
+  it('only the edit preset allows plain read commands; none allows find, sort or mkdir', () => {
+    const edit = resolveTools({ preset: 'edit' }).allowed;
+    expect(edit).toEqual(expect.arrayContaining(READS));
+    // cd stays denied simply by being on no allow list
+    expect(edit).not.toContain('Bash(cd:*)');
+    for (const name of ['edit', 'edit-files', 'readonly'] as const) {
       const { allowed } = resolveTools({ preset: name });
-      expect(allowed).toEqual(expect.arrayContaining(BASICS));
-      // cd stays denied simply by being on no allow list
-      expect(allowed).not.toContain('Bash(cd:*)');
+      for (const rule of NEVER_ALLOWED) expect(allowed).not.toContain(rule);
+    }
+    for (const name of ['edit-files', 'readonly'] as const) {
+      const { allowed } = resolveTools({ preset: name });
+      for (const rule of READS) expect(allowed).not.toContain(rule);
     }
     const bash = PRESETS.readonly.allowed.filter((t) => t.startsWith('Bash('));
     expect(bash).toEqual([
@@ -302,33 +307,12 @@ describe('guard', () => {
       'Bash(git show:*)',
       'Bash(date:*)',
     ]);
-    for (const basic of BASICS) expect(PRESETS.readonly.allowed).not.toContain(basic);
   });
 
-  it('denies find options that write, delete or run a program, in every position', () => {
-    const deny = baseDisallowed();
-    for (const flag of [
-      '-exec',
-      '-execdir',
-      '-ok',
-      '-okdir',
-      '-delete',
-      '-fprint',
-      '-fprintf',
-      '-fprint0',
-      '-fls',
-    ]) {
-      expect(deny).toEqual(
-        expect.arrayContaining([
-          `Bash(find * ${flag} *)`,
-          `Bash(find * ${flag})`,
-          `Bash(find ${flag}:*)`,
-        ]),
-      );
-    }
+  it('the deny list has no find rules and never overlaps the allow list', () => {
+    expect(baseDisallowed().filter((d) => d.startsWith('Bash(find'))).toEqual([]);
     for (const preset of ['readonly', 'edit-files', 'edit']) {
       const { allowed, disallowed } = resolveTools({ preset });
-      expect(disallowed).toContain('Bash(find * -exec *)');
       expect(allowed.filter((a) => disallowed.includes(a))).toEqual([]);
     }
   });

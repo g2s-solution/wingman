@@ -27,7 +27,7 @@ const denials = (list: unknown[]): string[] => {
 };
 
 describe('denied commands in the adapter', () => {
-  it('keeps the tool name, plus two masked words for Bash', () => {
+  it('keeps the tool name, plus only the first word for Bash', () => {
     expect(
       denials([
         { tool_name: 'Bash', tool_input: { command: 'cd /work/tree && npm test --flag value' } },
@@ -37,7 +37,7 @@ describe('denied commands in the adapter', () => {
         { tool_name: 'Bash', tool_input: { command: '   ' } },
         { tool_name: 'Bash', tool_input: 'not an object' },
       ]),
-    ).toEqual(['Bash(cd /work/tree)', 'Bash(npx vitest)', 'WebFetch', 'Bash', 'Bash', 'Bash']);
+    ).toEqual(['Bash(cd)', 'Bash(npx)', 'WebFetch', 'Bash', 'Bash', 'Bash']);
   });
 
   it('masks and truncates the head, never reports later words', () => {
@@ -50,7 +50,7 @@ describe('denied commands in the adapter', () => {
     expect(masked).not.toContain('--data');
     expect(long!.length).toBeLessThan(100);
     expect(long).toContain('truncated');
-    expect(later).toBe('Bash(echo hi)');
+    expect(later).toBe('Bash(echo)');
   });
 
   it('masks a credential that is one of the first two words', () => {
@@ -341,10 +341,10 @@ describe('result hints and paging', () => {
       prompt_chars: 1,
     });
     writeResult(meta.id, 'report without a status line');
-    updateStatus(meta.id, 'no_status', { permission_denials: ['Bash(find /)'] });
+    updateStatus(meta.id, 'no_status', { permission_denials: ['Bash(find)'] });
     const res = await call(client, 'wingman_result', { run_id: meta.id });
     expect(res.data.status).toBe('no_status');
-    expect(res.data.hint as string).toContain('Bash(find /)');
+    expect(res.data.hint as string).toContain('Bash(find)');
   });
 
   it('adds no denial hint when partial has none or the run is done', async () => {

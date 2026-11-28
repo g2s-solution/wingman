@@ -26,7 +26,10 @@ const DENIAL_KEYS_MAX = 5;
 /** Marks a Bash denial whose input carried no `command` string; the hint in tools.ts reads it. */
 export const NO_COMMAND = 'no command;';
 
-/** Tool name, plus for Bash the first two masked words of the command: never the full command line. */
+/**
+ * Tool name, plus for Bash only the first word of the command (and the subcommand of git or npm
+ * when it is a plain word): a bare value in a later word would pass the name=value masker.
+ */
 function denialText(denial: Record<string, unknown>): string {
   const tool = denial.tool_name as string;
   if (tool !== 'Bash' || !isObject(denial.tool_input)) return tool;
@@ -35,7 +38,9 @@ function denialText(denial: Record<string, unknown>): string {
     const keys = Object.keys(denial.tool_input).slice(0, DENIAL_KEYS_MAX).join(',');
     return `Bash(${safeSummary(`${NO_COMMAND} keys: ${keys || 'none'}`, DENIAL_HEAD_MAX * 2)})`;
   }
-  const head = command.trim().split(/\s+/).slice(0, 2).join(' ');
+  const [first = '', second = ''] = command.trim().split(/\s+/);
+  const keepSecond = (first === 'git' || first === 'npm') && /^[a-z-]+$/.test(second);
+  const head = keepSecond ? `${first} ${second}` : first;
   if (head === '') return tool;
   return `Bash(${safeSummary(head, DENIAL_HEAD_MAX)})`;
 }

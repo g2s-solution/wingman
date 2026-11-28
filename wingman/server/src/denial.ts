@@ -4,7 +4,7 @@ const DENIED_HEADS_MAX = 5;
 export const HINT_MAX_CHARS = 400;
 
 const FILE_CHANGERS = new Set(['sed', 'cat', 'python', 'python3', 'node', 'tee', 'perl', 'awk']);
-const READERS = new Set(['grep', 'find', 'ls', 'cat', 'head', 'tail', 'wc', 'sort', 'diff']);
+const READERS = new Set(['grep', 'find', 'ls', 'cat', 'head', 'tail', 'wc', 'sort', 'mkdir', 'diff']);
 const CALLER_ONLY = new Set([
   'glab',
   'curl',
@@ -47,8 +47,8 @@ function tipFor(head: string, preset: string | undefined): string | undefined {
   }
   const changeFiles = 'Use the Edit or Write tool to change files.';
   if (words.some((w) => w.startsWith('<<'))) return changeFiles;
-  if (READERS.has(cmd) && (preset ?? 'readonly') === 'readonly') {
-    return 'Use Grep, Glob and Read to look at files.';
+  if (READERS.has(cmd) && preset !== undefined) {
+    return 'Use the Read, Grep and Glob tools; create or change files with Edit and Write.';
   }
   return FILE_CHANGERS.has(cmd) ? changeFiles : undefined;
 }

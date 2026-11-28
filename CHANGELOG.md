@@ -6,7 +6,7 @@ Versions are the plugin version in `wingman/.claude-plugin/plugin.json`. Claude 
 
 - A 429 or quota error (an `is_error` result with no `rate_limit_event`) now ends the run `rate_limited` instead of `failed`, and limits the account (`limited_reason: rate_limit`) for the wait quoted in the text, one hour when none is quoted, at most 24 hours and a minute. New pure `classifyFailure` and `parseResetDuration` in `failure.ts`. An `allowed` rate-limit event still limits nothing.
 - Runs that end `failed`, `failed_no_report` or `rate_limited` record `failure_reason` (`quota`, `rate_limit`, `auth`, `timeout`, `spawn`, `other`) in `meta.json`, shown in `wingman_status` and `wingman_list`. Only the enum is stored, never the error text; older metas load unchanged and the breaker is unchanged.
-- The `edit` and `edit-files` presets allow `cat`, `grep`, `ls`, `find`, `head`, `tail`, `wc`, `sort`, `diff` and `mkdir`; `readonly` is unchanged. `find -exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint`, `-fprintf`, `-fprint0` and `-fls` are denied for every run.
+- The `edit` preset allows `cat`, `grep`, `ls`, `head`, `tail`, `wc` and `diff` (it already runs arbitrary code through node and npm); `edit-files` and `readonly` are unchanged and stay write-confined to the worktree. `find`, `sort` and `mkdir` are allowed nowhere.
 - The denied-commands `hint` depends on the denied heads (cd, file changers and heredocs, readers in readonly, commands only the caller can run, a Bash denial with no recorded command) and stays under 400 characters. A Bash denial with no `command` field is recorded as `Bash(no command; keys: ...)`.
 - Guard rule 5 now also says to change files with the Edit and Write tools, not with sed, python, node, tee or heredocs.
 - Cleanup follow-through: `wingman_cleanup` stamps `cleaned_at`; until then `wingman_result`, `wingman_status` and `wingman_list` show `cleanup_pending` for a finished run with a worktree or run branch. New `wingman gc --branches [--older-than-days N] [--yes [--force]]` lists (dry run by default) and deletes run branches of cleaned runs; unmerged branches need `--force`. Nothing is deleted automatically.
@@ -93,7 +93,7 @@ Versions are the plugin version in `wingman/.claude-plugin/plugin.json`. Claude 
 
 ## 0.4.1
 
-- Denied commands are reported: `permission_denials` keeps the tool name and, for `Bash`, the first two masked words of the command (for example `Bash(cd /work)`). A `partial` run with denials gets a `hint` in `wingman_status` and `wingman_result` naming up to 5 denied heads.
+- Denied commands are reported: `permission_denials` keeps the tool name and, for `Bash`, only the first word of the command, plus a plain second word for `git` and `npm` (for example `Bash(cd)`, `Bash(git push)`). A `partial` run with denials gets a `hint` in `wingman_status` and `wingman_result` naming up to 5 denied heads.
 - New rule 5 in the appended prompt: the run is already in the worktree root; no `cd`, no `git -C`, `npm run <script>` not `npx`. The final-report rule is now rule 6.
 - Every `wingman_*` tool rejects unknown parameters with an error naming the key and, when close, the key meant (`unknown parameter "result_offset" for wingman_result (did you mean "offset"?)`). `wingman_result` on a running run adds a hint to wait with `bin/wingman-wait`.
 - `wingman_result` paging adds `pages_left` and a `next` line next to `result_next_offset`.

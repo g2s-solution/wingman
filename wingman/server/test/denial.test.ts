@@ -31,12 +31,15 @@ describe('denialHint', () => {
     }
   });
 
-  it('points readers in readonly at Grep, Glob and Read, but not in an edit preset', () => {
-    for (const head of ['Bash(grep -rn)', 'Bash(find .)', 'Bash(ls -la)', 'Bash(cat a.txt)']) {
-      expect(denialHint([head], 'readonly'), head).toMatch(/Grep, Glob and Read/);
-      expect(denialHint([head]), head).toMatch(/Grep, Glob and Read/);
+  it('points denied readers and mkdir at the file tools when a preset is known', () => {
+    for (const cmd of ['grep', 'find', 'ls', 'cat', 'head', 'tail', 'wc', 'sort', 'mkdir', 'diff']) {
+      for (const preset of ['readonly', 'edit-files', 'edit']) {
+        expect(denialHint([`Bash(${cmd})`], preset), cmd).toContain(
+          'Use the Read, Grep and Glob tools; create or change files with Edit and Write.',
+        );
+      }
     }
-    expect(denialHint(['Bash(ls -la)'], 'edit')).not.toMatch(/Grep, Glob and Read/);
+    expect(denialHint(['Bash(find)'])).not.toMatch(/Read, Grep and Glob/);
   });
 
   it('says the caller must do what the preset never allows', () => {
@@ -65,19 +68,33 @@ describe('denialHint', () => {
 
   it('stays under the limit with many different denials', () => {
     const hint = denialHint(
-      ['Bash(cd /w)', 'Bash(sed -i)', 'Bash(git push)', 'Bash(glab mr)', 'Bash(grep -rn)'],
+      ['Bash(cd)', 'Bash(sed)', 'Bash(git push)', 'Bash(glab)', 'Bash(grep)'],
       'readonly',
     )!;
     expect(hint.length).toBeLessThanOrEqual(HINT_MAX_CHARS);
-    expect(hint).toContain('The run was denied: Bash(cd /w), Bash(sed -i)');
+    expect(hint).toContain('The run was denied: Bash(cd), Bash(sed)');
   });
 });
 
 describe('denial records from the Claude adapter', () => {
-  it('keeps the first two words of a command', () => {
+  it('keeps only the first word of a command, and a plain subcommand for git and npm', () => {
     expect(
-      denialsOf([{ tool_name: 'Bash', tool_input: { command: 'sed -i s/a/b/ file.txt' } }]),
-    ).toEqual(['Bash(sed -i)']);
+      denialsOf([
+        { tool_name: 'Bash', tool_input: { command: 'sed -i s/a/b/ file.txt' } },
+        { tool_name: 'Bash', tool_input: { command: 'cat fake-value-1' } },
+        { tool_name: 'Bash', tool_input: { command: 'git push origin main' } },
+        { tool_name: 'Bash', tool_input: { command: 'git -C /x status' } },
+        { tool_name: 'Bash', tool_input: { command: 'npm run build' } },
+        { tool_name: 'Bash', tool_input: { command: 'npm fake-value-1' } },
+      ]),
+    ).toEqual([
+      'Bash(sed)',
+      'Bash(cat)',
+      'Bash(git push)',
+      'Bash(git)',
+      'Bash(npm run)',
+      'Bash(npm)',
+    ]);
   });
 
   it('records the keys, never the values, when a Bash denial has no command', () => {

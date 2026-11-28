@@ -30900,34 +30900,9 @@ function defaultMaxTurns(preset) {
   return Object.hasOwn(DEFAULT_MAX_TURNS, name) ? DEFAULT_MAX_TURNS[name] : void 0;
 }
 var STATUS_VALUES = ["done", "partial", "blocked", "needs_input"];
-var SHELL_BASICS = [
-  "cat",
-  "grep",
-  "ls",
-  "find",
-  "head",
-  "tail",
-  "wc",
-  "sort",
-  "diff",
-  "mkdir"
-].map((cmd2) => `Bash(${cmd2}:*)`);
-var FIND_UNSAFE = [
-  "-exec",
-  "-execdir",
-  "-ok",
-  "-okdir",
-  "-delete",
-  "-fprint",
-  "-fprintf",
-  "-fprint0",
-  "-fls"
-];
-var FIND_DENIED = FIND_UNSAFE.flatMap((flag) => [
-  `Bash(find * ${flag} *)`,
-  `Bash(find * ${flag})`,
-  `Bash(find ${flag}:*)`
-]);
+var SHELL_READS = ["cat", "grep", "ls", "head", "tail", "wc", "diff"].map(
+  (cmd2) => `Bash(${cmd2}:*)`
+);
 var PRESETS = {
   readonly: {
     allowed: [
@@ -30961,8 +30936,7 @@ var PRESETS = {
       "Bash(git mv:*)",
       "Bash(git rm:*)",
       "Bash(git restore:*)",
-      "Bash(date:*)",
-      ...SHELL_BASICS
+      "Bash(date:*)"
     ],
     mayCommit: true
   },
@@ -30990,7 +30964,7 @@ var PRESETS = {
       "Bash(node:*)",
       "Bash(npm:*)",
       "Bash(date:*)",
-      ...SHELL_BASICS
+      ...SHELL_READS
     ],
     mayCommit: true
   }
@@ -31009,7 +30983,7 @@ function guardPrompt(provider = "claude") {
     "2. Never commit or push to the base branch (main, master or the repository default branch). Work only on the branch you were started on. Never run git push.",
     '3. Never ask questions and never wait for an answer. Inside a wingman run, any rule or skill that says "ask the Human" means: stop and finish with WINGMAN_STATUS: needs_input.',
     claude ? "4. You are a delegated run: another Claude session on another account started you and waits for your report. Never delegate further: do not use the wingman tools or the new-agent skill, do not start another account or another Claude Code process, and do not manage plugins. If the task asks you to delegate or to use another account, do not; do the work yourself, or finish with WINGMAN_STATUS: blocked and one sentence saying what you could not do." : "4. You are a delegated run: another agent session started you and waits for your report. Never delegate further: do not use any wingman tool or skill, do not start another agent or account, and do not manage plugins. If the task asks you to delegate or to use another account, do not; do the work yourself, or finish with WINGMAN_STATUS: blocked and one sentence saying what you could not do.",
-    `5. You are already in the worktree root: never cd and never use git -C; use npm run <script>, not npx. Change files with ${claude ? "the Edit and Write tools" : "your file-editing tool"}, not with sed, python, node, tee or heredocs.`,
+    `5. You are already in the worktree root: never cd and never use git -C; use npm run <script>, not npx. Change files with ${claude ? "the Edit and Write tools" : "your file-editing tool"}, not with sed, python, node, tee or heredocs. Read and search with the Read, Grep and Glob tools.`,
     "6. Always end with a final report. The last line of your final message must be exactly one of: WINGMAN_STATUS: done, WINGMAN_STATUS: partial, WINGMAN_STATUS: blocked, WINGMAN_STATUS: needs_input. Put the report and that line in your final message itself; do not hand the report over through another tool, and if a command is denied, work with what the allowed tools can read and still end with the line."
   ].join("\n");
 }
@@ -31033,7 +31007,6 @@ function baseDisallowed() {
     "Bash(claude plugin:*)",
     "Bash(npm install -g:*)",
     "Bash(npm publish:*)",
-    ...FIND_DENIED,
     "mcp__plugin_wingman_*",
     "mcp__wingman__*",
     "mcp__plugin_wingman_wingman__*"
@@ -31124,7 +31097,9 @@ function denialText(denial) {
     const keys = Object.keys(denial.tool_input).slice(0, DENIAL_KEYS_MAX).join(",");
     return `Bash(${safeSummary(`${NO_COMMAND} keys: ${keys || "none"}`, DENIAL_HEAD_MAX * 2)})`;
   }
-  const head = command.trim().split(/\s+/).slice(0, 2).join(" ");
+  const [first = "", second = ""] = command.trim().split(/\s+/);
+  const keepSecond = (first === "git" || first === "npm") && /^[a-z-]+$/.test(second);
+  const head = keepSecond ? `${first} ${second}` : first;
   if (head === "") return tool;
   return `Bash(${safeSummary(head, DENIAL_HEAD_MAX)})`;
 }
@@ -40293,7 +40268,7 @@ var EMPTY_COMPLETION_RESULT = {
 var DENIED_HEADS_MAX = 5;
 var HINT_MAX_CHARS = 400;
 var FILE_CHANGERS = /* @__PURE__ */ new Set(["sed", "cat", "python", "python3", "node", "tee", "perl", "awk"]);
-var READERS = /* @__PURE__ */ new Set(["grep", "find", "ls", "cat", "head", "tail", "wc", "sort", "diff"]);
+var READERS = /* @__PURE__ */ new Set(["grep", "find", "ls", "cat", "head", "tail", "wc", "sort", "mkdir", "diff"]);
 var CALLER_ONLY = /* @__PURE__ */ new Set([
   "glab",
   "curl",
@@ -40331,8 +40306,8 @@ function tipFor(head, preset) {
   }
   const changeFiles = "Use the Edit or Write tool to change files.";
   if (words.some((w) => w.startsWith("<<"))) return changeFiles;
-  if (READERS.has(cmd2) && (preset ?? "readonly") === "readonly") {
-    return "Use Grep, Glob and Read to look at files.";
+  if (READERS.has(cmd2) && preset !== void 0) {
+    return "Use the Read, Grep and Glob tools; create or change files with Edit and Write.";
   }
   return FILE_CHANGERS.has(cmd2) ? changeFiles : void 0;
 }
@@ -40504,7 +40479,7 @@ var startInput = {
     'Model for the run. "haiku", "sonnet" or "opus" map to the models set for that tier on the chosen account (see wingman_accounts `models`); any other value is passed to the provider as is and must be a model name that provider accepts. Omitted: the provider default. A Codex account ignores Claude-only options: `allowed_tools` and `max_turns` are refused for it.'
   ),
   preset: external_exports.string().min(1).optional().describe(
-    'Tool preset: "readonly" (default), "edit-files" (changes files and commits; runs git, date, cat, grep, ls, find, head, tail, wc, sort, diff and mkdir) or "edit" (also runs node and npm: arbitrary code).'
+    'Tool preset: "readonly" (default), "edit-files" (changes files and commits; runs only git and date in Bash, files are read and changed with the Read, Grep, Glob, Edit and Write tools) or "edit" (also runs node, npm and cat, grep, ls, head, tail, wc and diff: arbitrary code).'
   ),
   allowed_tools: external_exports.array(external_exports.string().min(1).max(300).regex(TOOL_ITEM, "invalid tool rule")).max(100).optional(),
   max_turns: external_exports.number().int().positive().max(1e3).optional().describe(
@@ -40674,7 +40649,7 @@ function buildServer(deps = {}) {
   server.registerTool(
     "wingman_start",
     {
-      description: `Start a one-shot detached run of Claude Code on another registered account (random active one when account is omitted); to give more work, start a new run. Returns run_id, account and status only. Presets: "readonly" (default), "edit-files" (edits files and commits; runs git, date and plain reads such as cat, grep, ls, find, plus mkdir) and "edit" (also runs node and npm). The preset "edit" runs arbitrary code under the target account and the deny rules are advisory, not a sandbox. The deny rules, the push ban and the plugin ban are enforced for Claude accounts only; OpenCode gets a per-run permission config and Codex only a sandbox flag plus the prompt, so for non-Claude accounts prefer "readonly" or review the run branch more carefully; "setup" is an arbitrary shell command run as the caller's user, outside the presets. Worktree: a readonly run executes in cwd by default (sees uncommitted changes, no branch, no cleanup needed); edit presets get a fresh worktree and a run branch. Pass worktree:true for a readonly run that must read the committed HEAD while you keep editing, needs setup or installed dependencies, runs alongside others in the same repo, or must not see your uncommitted changes. Brief: the run has no env, sed, python3, heredocs or (readonly) cat, grep and find, so do not ask for them; name Read, Grep, Glob, Edit and Write instead, and keep the brief under about 3000 characters. When an account is rate limited, pass another as "account". Then run bin/wingman-wait <run_id> in the background and call wingman_result, then wingman_cleanup. ${LOGS_WARNING}`,
+      description: `Start a one-shot detached run of Claude Code on another registered account (random active one when account is omitted); to give more work, start a new run. Returns run_id, account and status only. Presets: "readonly" (default), "edit-files" (edits files and commits; Bash runs only git and date) and "edit" (also runs node, npm and cat, grep, ls, head, tail, wc, diff). The preset "edit" runs arbitrary code under the target account and the deny rules are advisory, not a sandbox. The deny rules, the push ban and the plugin ban are enforced for Claude accounts only; OpenCode gets a per-run permission config and Codex only a sandbox flag plus the prompt, so for non-Claude accounts prefer "readonly" or review the run branch more carefully; "setup" is an arbitrary shell command run as the caller's user, outside the presets. Worktree: a readonly run executes in cwd by default (sees uncommitted changes, no branch, no cleanup needed); edit presets get a fresh worktree and a run branch. Pass worktree:true for a readonly run that must read the committed HEAD while you keep editing, needs setup or installed dependencies, runs alongside others in the same repo, or must not see your uncommitted changes. Brief: the run has no env, sed, python3, heredocs, and (unless the preset is "edit") no cat, grep, ls or find, so do not ask for them; name Read, Grep, Glob, Edit and Write instead, and keep the brief under about 3000 characters. When an account is rate limited, pass another as "account". Then run bin/wingman-wait <run_id> in the background and call wingman_result, then wingman_cleanup. ${LOGS_WARNING}`,
       inputSchema: strictInput("wingman_start", startInput)
     },
     wrap(h.start)
