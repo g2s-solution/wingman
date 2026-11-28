@@ -17,6 +17,18 @@ const account: Account = {
   command: '/bin/launcher',
 };
 const NOT_IN_EDIT_FILES = ['Agent', 'Skill', 'Bash(node:*)', 'Bash(npm:*)'];
+const BASICS = [
+  'cat',
+  'grep',
+  'ls',
+  'find',
+  'head',
+  'tail',
+  'wc',
+  'sort',
+  'diff',
+  'mkdir',
+].map((c) => `Bash(${c}:*)`);
 const spec: StartSpec = {
   prompt: 'do it',
   cwd: '/x',
@@ -243,6 +255,7 @@ describe('guard', () => {
       'Bash(node:*)',
       'Bash(npm:*)',
       'Bash(date:*)',
+      ...BASICS,
     ]);
     const files = PRESETS['edit-files'].allowed;
     expect([...files].sort()).toEqual(
@@ -280,6 +293,52 @@ describe('guard', () => {
       'mcp__wingman__*',
     ]) {
       expect(deny).toContain(name);
+    }
+  });
+
+  it('edit presets allow plain reads and mkdir; readonly gains no Bash rule', () => {
+    for (const name of ['edit', 'edit-files'] as const) {
+      const { allowed, disallowed } = resolveTools({ preset: name });
+      expect(allowed).toEqual(expect.arrayContaining(BASICS));
+      expect(disallowed).not.toContain('Bash(cd:*)');
+      expect(allowed).not.toContain('Bash(cd:*)');
+    }
+    const bash = PRESETS.readonly.allowed.filter((t) => t.startsWith('Bash('));
+    expect(bash).toEqual([
+      'Bash(git log:*)',
+      'Bash(git diff:*)',
+      'Bash(git status:*)',
+      'Bash(git show:*)',
+      'Bash(date:*)',
+    ]);
+    for (const basic of BASICS) expect(PRESETS.readonly.allowed).not.toContain(basic);
+  });
+
+  it('denies find options that write, delete or run a program, in every position', () => {
+    const deny = baseDisallowed();
+    for (const flag of [
+      '-exec',
+      '-execdir',
+      '-ok',
+      '-okdir',
+      '-delete',
+      '-fprint',
+      '-fprintf',
+      '-fprint0',
+      '-fls',
+    ]) {
+      expect(deny).toEqual(
+        expect.arrayContaining([
+          `Bash(find * ${flag} *)`,
+          `Bash(find * ${flag})`,
+          `Bash(find ${flag}:*)`,
+        ]),
+      );
+    }
+    for (const preset of ['readonly', 'edit-files', 'edit']) {
+      const { allowed, disallowed } = resolveTools({ preset });
+      expect(disallowed).toContain('Bash(find * -exec *)');
+      expect(allowed.filter((a) => disallowed.includes(a))).toEqual([]);
     }
   });
 

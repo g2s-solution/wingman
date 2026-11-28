@@ -22,13 +22,19 @@ function num(value: unknown): number | undefined {
 }
 
 const DENIAL_HEAD_MAX = 40;
+const DENIAL_KEYS_MAX = 5;
+/** Marks a Bash denial whose input carried no `command` string; the hint in tools.ts reads it. */
+export const NO_COMMAND = 'no command;';
 
 /** Tool name, plus for Bash the first two masked words of the command: never the full command line. */
 function denialText(denial: Record<string, unknown>): string {
   const tool = denial.tool_name as string;
   if (tool !== 'Bash' || !isObject(denial.tool_input)) return tool;
   const command = str(denial.tool_input.command);
-  if (command === undefined) return tool;
+  if (command === undefined) {
+    const keys = Object.keys(denial.tool_input).slice(0, DENIAL_KEYS_MAX).join(',');
+    return `Bash(${safeSummary(`${NO_COMMAND} keys: ${keys || 'none'}`, DENIAL_HEAD_MAX * 2)})`;
+  }
   const head = command.trim().split(/\s+/).slice(0, 2).join(' ');
   if (head === '') return tool;
   return `Bash(${safeSummary(head, DENIAL_HEAD_MAX)})`;

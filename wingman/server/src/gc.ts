@@ -5,7 +5,14 @@ import { isSameProcess } from './proc.js';
 import { reconcile } from './reconcile.js';
 import { listRuns } from './runs.js';
 import { TERMINAL_STATUSES } from './types.js';
-import { locksDir, peekReconciled, pruneOrphans, readLock } from './worktree.js';
+import {
+  defaultExec,
+  locksDir,
+  peekReconciled,
+  pruneOrphans,
+  readLock,
+  withoutProxy,
+} from './worktree.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RUN_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -81,6 +88,72 @@ export async function runGc(opts: GcOptions = {}): Promise<GcResult> {
     worktreesPruned: pruned.length,
     locksRemoved: removeStaleLocks(dryRun, removedIds),
   };
+}
+
+export interface BranchGcOptions {
+  olderThanDays?: number;
+  /** Delete; without it the call only reports. */
+  yes?: boolean;
+  /** Also delete branches whose commits are not merged into the caller branch. */
+  force?: boolean;
+}
+
+export type BranchState = 'merged' | 'unmerged';
+export type BranchAction = 'deleted' | 'would_delete' | 'kept_unmerged' | 'failed';
+
+export interface BranchCandidate {
+  run_id: string;
+  repo: string;
+  branch: string;
+  state: BranchState;
+  action: BranchAction;
+}
+
+/** Only a branch wingman named for this run is ever deleted, never a caller branch. */
+function isRunBranchOf(meta: { id: string }, branch: string): boolean {
+  return branch === `wingman/${meta.id}` || branch.endsWith(`-wm-${meta.id}`);
+}
+
+/**
+ * Run branches of terminal runs that wingman_cleanup has handled (accept or discard) at least N days
+ * ago. Reports by default; deletes only with `yes`. A branch not merged into the caller branch (or
+ * whose caller branch is gone) is kept unless `force` is also set. Squash-merged work counts as
+ * unmerged, since git cannot see it.
+ */
+export async function runBranchGc(opts: BranchGcOptions = {}): Promise<BranchCandidate[]> {
+  const maxAgeMs = (opts.olderThanDays ?? DEFAULT_OLDER_THAN_DAYS) * DAY_MS;
+  const now = Date.now();
+  const out: BranchCandidate[] = [];
+  for (const meta of listRuns()) {
+    const { repo, run_branch: branch, cleaned_at: cleaned } = meta;
+    if (!TERMINAL_STATUSES.includes(meta.status) || repo === undefined) continue;
+    if (branch === undefined || cleaned === undefined || !isRunBranchOf(meta, branch)) continue;
+    const at = Date.parse(cleaned);
+    if (!Number.isFinite(at) || now - at <= maxAgeMs) continue;
+    const git = (args: string[]) =>
+      defaultExec('git', args, { cwd: repo, env: withoutProxy(process.env), timeoutMs: 30_000 });
+    if ((await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])).code !== 0) {
+      continue;
+    }
+    const merged =
+      meta.branch !== undefined &&
+      (await git(['merge-base', '--is-ancestor', `refs/heads/${branch}`, `refs/heads/${meta.branch}`]))
+        .code === 0;
+    const entry: BranchCandidate = {
+      run_id: meta.id,
+      repo,
+      branch,
+      state: merged ? 'merged' : 'unmerged',
+      action: 'would_delete',
+    };
+    if (!merged && !opts.force) entry.action = 'kept_unmerged';
+    else if (opts.yes) {
+      // -D: the merge check above is ours; `branch -d` would judge against the checked-out branch instead
+      entry.action = (await git(['branch', '-D', branch])).code === 0 ? 'deleted' : 'failed';
+    }
+    out.push(entry);
+  }
+  return out;
 }
 
 function runExists(runId: string, removedRuns: Set<string>): boolean {

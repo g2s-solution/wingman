@@ -85,6 +85,26 @@ switch (mode) {
     result('You have hit your limit', { is_error: true });
     process.exit(1);
     break;
+  case 'api_429':
+    result(
+      'API Error: Request rejected (429) This request would exceed your account\'s rate limit. Please try again later. (reset after 2h 5m 0s)',
+      { is_error: true },
+    );
+    process.exit(1);
+    break;
+  case 'quota_text':
+    result('this api key reached its daily usage quota (97%), resets in 30m', { is_error: true });
+    process.exit(1);
+    break;
+  case 'quota_nodur':
+    result('all claude accounts have exhausted their quota', { is_error: true });
+    process.exit(1);
+    break;
+  case 'allowed_then_error':
+    rate('allowed');
+    result('the build broke', { is_error: true });
+    process.exit(1);
+    break;
   case 'no_result':
     assistant();
     process.stdout.write('not json at all\n');

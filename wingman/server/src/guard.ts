@@ -16,6 +16,43 @@ export function defaultMaxTurns(preset: string | undefined): number | undefined 
 export const STATUS_VALUES = ['done', 'partial', 'blocked', 'needs_input'] as const;
 export type ReportedStatus = (typeof STATUS_VALUES)[number];
 
+/**
+ * Plain reads and a directory create, for the presets that can already write files. Never added to
+ * `readonly`: a prefix rule such as `Bash(cat:*)` does not stop `cat > file` or `sort -o file`, and
+ * readonly has Read, Grep and Glob instead.
+ */
+const SHELL_BASICS = [
+  'cat',
+  'grep',
+  'ls',
+  'find',
+  'head',
+  'tail',
+  'wc',
+  'sort',
+  'diff',
+  'mkdir',
+].map((cmd) => `Bash(${cmd}:*)`);
+
+/** find options that delete, write or run a program; denied for every run, and the deny list wins. */
+const FIND_UNSAFE = [
+  '-exec',
+  '-execdir',
+  '-ok',
+  '-okdir',
+  '-delete',
+  '-fprint',
+  '-fprintf',
+  '-fprint0',
+  '-fls',
+];
+// the option may follow other arguments, come first, or end the command line
+const FIND_DENIED = FIND_UNSAFE.flatMap((flag) => [
+  `Bash(find * ${flag} *)`,
+  `Bash(find * ${flag})`,
+  `Bash(find ${flag}:*)`,
+]);
+
 export const PRESETS: Record<Preset, { allowed: readonly string[]; mayCommit: boolean }> = {
   readonly: {
     allowed: [
@@ -50,6 +87,7 @@ export const PRESETS: Record<Preset, { allowed: readonly string[]; mayCommit: bo
       'Bash(git rm:*)',
       'Bash(git restore:*)',
       'Bash(date:*)',
+      ...SHELL_BASICS,
     ],
     mayCommit: true,
   },
@@ -77,6 +115,7 @@ export const PRESETS: Record<Preset, { allowed: readonly string[]; mayCommit: bo
       'Bash(node:*)',
       'Bash(npm:*)',
       'Bash(date:*)',
+      ...SHELL_BASICS,
     ],
     mayCommit: true,
   },
@@ -104,9 +143,8 @@ export function guardPrompt(provider = 'claude'): string {
     claude
       ? '4. You are a delegated run: another Claude session on another account started you and waits for your report. Never delegate further: do not use the wingman tools or the new-agent skill, do not start another account or another Claude Code process, and do not manage plugins. If the task asks you to delegate or to use another account, do not; do the work yourself, or finish with WINGMAN_STATUS: blocked and one sentence saying what you could not do.'
       : '4. You are a delegated run: another agent session started you and waits for your report. Never delegate further: do not use any wingman tool or skill, do not start another agent or account, and do not manage plugins. If the task asks you to delegate or to use another account, do not; do the work yourself, or finish with WINGMAN_STATUS: blocked and one sentence saying what you could not do.',
-    '5. You are already in the worktree root: never cd and never use git -C; use npm run <script>, not npx.',
-    '6. Always end with a final report. The last line of your final message must be exactly one of: WINGMAN_STATUS: done, WINGMAN_STATUS: partial, WINGMAN_STATUS: blocked, WINGMAN_STATUS: needs_input. Put the report and that line in your final message itself; do not hand the report over through another tool, and if a command is denied, work with what the allowed tools can read and still end with the line.',
-  ].join('\n');
+    `5. You are already in the worktree root: never cd and never use git -C; use npm run <script>, not npx. Change files with ${claude ? 'the Edit and Write tools' : 'your file-editing tool'}, not with sed, python, node, tee or heredocs.`,
+    '6. Always end with a final report. The last line of your final message must be exactly one of: WINGMAN_STATUS: done, WINGMAN_STATUS: partial, WINGMAN_STATUS: blocked, WINGMAN_STATUS: needs_input. Put the report and that line in your final message itself; do not hand the report over through another tool, and if a command is denied, work with what the allowed tools can read and still end with the line.',  ].join('\n');
 }
 
 export function baseDisallowed(): string[] {
@@ -129,6 +167,7 @@ export function baseDisallowed(): string[] {
     'Bash(claude plugin:*)',
     'Bash(npm install -g:*)',
     'Bash(npm publish:*)',
+    ...FIND_DENIED,
     'mcp__plugin_wingman_*',
     'mcp__wingman__*',
     'mcp__plugin_wingman_wingman__*',

@@ -68,6 +68,12 @@ describe('guard prompt and default max_turns', () => {
     expect(rule).toMatch(/already in the worktree root/);
     expect(rule).toMatch(/never cd and never use git -C/);
     expect(rule).toMatch(/npm run <script>, not npx/);
+    expect(rule).toMatch(
+      /Change files with the Edit and Write tools, not with sed, python, node, tee or heredocs/,
+    );
+    expect(guardPrompt('codex').split('\n').find((l) => l.startsWith('5. '))).toMatch(
+      /your file-editing tool/,
+    );
     expect(lines.at(-1)).toMatch(/^6\. Always end with a final report/);
   });
 
@@ -317,8 +323,9 @@ describe('result hints and paging', () => {
       );
       expect(hint, name).not.toContain('Bash(rm -rf)');
       expect(hint.match(/Bash\(cd \/w\)/g), name).toHaveLength(1);
-      expect(hint, name).toMatch(/no cd, no git -C, npm run <script> not npx/);
-      expect(hint, name).toMatch(/another preset/);
+      expect(hint, name).toMatch(/already starts in its working directory/);
+      expect(hint, name).toMatch(/Use npm run <script>, not npx/);
+      expect(hint.length, name).toBeLessThanOrEqual(400);
     }
   });
 
