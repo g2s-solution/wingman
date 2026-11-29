@@ -8,7 +8,7 @@ Plugin versions are bumped by hand (Dependabot does not touch them).
 4. Add the release to `CHANGELOG.md`.
 5. Run `./scripts/check_quality.sh`.
 6. Open a pull request. Merge only when `gh pr checks <pr>` shows `quality` as `pass` (never on `fail` or `pending`; fix the cause instead of retrying).
-7. Tag and publish from `main`: `gh release create vX.Y.Z --target main --notes-file <notes.md>`.
+7. CI creates the release after the merge (`.github/workflows/release.yml` runs `scripts/release.sh`; the notes are the `## X.Y.Z` section of `CHANGELOG.md`). To run it by hand from `main`: `scripts/release.sh`, with `--dry-run` first.
 8. Update an installed plugin:
    ```bash
    claude plugin marketplace update wingman-marketplace && claude plugin update wingman@wingman-marketplace
