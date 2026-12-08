@@ -26,6 +26,7 @@ import {
   runMayCommit,
   resolveTools,
 } from './guard.js';
+import { assertMcpRequest, mcpConfigFile, removeMcpConfig } from './mcp.js';
 import { runDir, wingmanHome } from './paths.js';
 import { breakerConfig, isAccountFailure, tripBreaker } from './breaker.js';
 import { classifyFailure, isLimitReason, limitDurationMs, type FailureReason } from './failure.js';
@@ -101,6 +102,8 @@ export interface StartRunOptions {
   model?: string;
   preset?: string;
   allowed_tools?: string[];
+  /** Names of MCP servers from the account's own config to load into the run (Claude accounts with `mcp_allow`). */
+  mcp_servers?: string[];
   max_turns?: number;
   worktree?: boolean;
   /** Create a run branch in the worktree; default: only when the run may commit (not the readonly preset). */
@@ -419,6 +422,7 @@ export async function runSupervisor(runId: string): Promise<void> {
     child.on('error', () => settle(null, null));
   });
   if (timer) clearTimeout(timer);
+  removeMcpConfig(runId);
   try {
     eventLog?.close();
   } catch {
@@ -519,6 +523,7 @@ export function maybeRunSupervisor(argv: string[] = process.argv): boolean {
       process.exit(0);
     },
     async (err: unknown) => {
+      removeMcpConfig(runId);
       process.stderr.write(
         `supervisor failed: ${err instanceof Error ? err.message : String(err)}\n`,
       );
@@ -599,6 +604,15 @@ export async function startRun(opts: StartRunOptions): Promise<RunMeta> {
     throw new Error(
       `allowed_tools are Claude tool rules and are not supported for provider "${adapter.provider}"; choose a preset instead`,
     );
+  }
+  const mcpServers = opts.mcp_servers !== undefined && opts.mcp_servers.length > 0;
+  if (mcpServers) {
+    if (!adapter.capabilities.mcpServers) {
+      throw new Error(
+        `mcp_servers are not supported for provider "${adapter.provider}"; only Claude accounts can load MCP servers`,
+      );
+    }
+    assertMcpRequest(opts.account, opts.mcp_servers ?? [], opts.allowed_tools);
   }
   const model = resolveModel(opts.account, opts.model);
   if (model !== undefined) assertModelName(model);
@@ -725,6 +739,9 @@ export async function startRun(opts: StartRunOptions): Promise<RunMeta> {
     session_id: sessionId,
     append_system_prompt: guardPrompt(adapter.provider),
     preset: opts.preset ?? DEFAULT_PRESET,
+    ...(mcpServers
+      ? { mcp_servers: opts.mcp_servers ?? [], mcp_config_path: mcpConfigFile(meta.id) }
+      : {}),
     ...(model !== undefined ? { model } : {}),
     ...(maxTurns !== undefined ? { max_turns: maxTurns } : {}),
   };

@@ -18,6 +18,8 @@ export interface Account {
   weight?: number;
   /** Provider model name for each tier, so a caller can ask for haiku, sonnet or opus on any provider. */
   models?: Partial<Record<ModelTier, string>>;
+  /** MCP server names a run on this account may request; absent means none (opt-in, Claude accounts only). */
+  mcp_allow?: string[];
 }
 
 export type ModelTier = 'haiku' | 'sonnet' | 'opus';
@@ -125,9 +127,15 @@ export interface StartSpec {
   append_system_prompt: string;
   /** Preset name the caller chose; adapters without tool-rule syntax map it to their own sandbox. */
   preset: string;
+  /** Names of the account's MCP servers to load into the run (Claude only). */
+  mcp_servers?: string[];
+  /** Per-run file the adapter writes those servers to; needed with `mcp_servers`. */
+  mcp_config_path?: string;
 }
 
 export interface AdapterCapabilities {
+  /** Can load MCP servers from the account's config into a run. */
+  mcpServers?: boolean;
   /** Accepts Claude tool-rule strings in `allowed_tools`. */
   allowedTools: boolean;
   /** Has a turn limit flag, so `max_turns` is enforced. */

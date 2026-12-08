@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
 import { maskSecrets, safeSummary } from './mask.js';
+import { removeMcpConfig } from './mcp.js';
 import { runDir, wingmanHome, worktreesDir } from './paths.js';
 import { groupMembers, isAlive, isSameProcess, readStartTime } from './proc.js';
 import { reconcile, supervisorGone } from './reconcile.js';
@@ -347,6 +348,7 @@ export async function worktreeDirty(path: string, exec: ExecFn = defaultExec): P
 /** Removes the run's worktree and releases its lock; refuses while another run still uses the worktree. */
 export async function removeWorktree(runId: string, exec: ExecFn = defaultExec): Promise<void> {
   const meta = readMeta(runId);
+  removeMcpConfig(runId);
   const sharing = meta.worktree ? listRuns().filter((m) => m.worktree === meta.worktree) : [];
   if (meta.worktree) {
     const busy = activeUsersOf(meta.worktree, runId);

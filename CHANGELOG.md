@@ -2,7 +2,11 @@
 
 Versions are the plugin version in `wingman/.claude-plugin/plugin.json`. Claude Code only updates an installed plugin when this number changes.
 
-## 0.5.12
+## 0.5.13
+
+- New opt-in `mcp_servers` parameter on `wingman_start` (Claude accounts only; refused for other providers). The server copies only the named entries from the target account's `<config_dir>/.claude.json` `mcpServers` into a per-run `mcp.json` in the run directory (mode 0600) and passes `--mcp-config <file>` next to `--strict-mcp-config`, so only those servers load. The file is removed when the run ends, on cleanup and on reconcile; its content never reaches events, logs, results or errors (a missing server is named, no value is printed).
+- Opt-in per account: a run may request only servers listed in the account's registry `mcp_allow`; without `mcp_allow` none is allowed, so nothing changes until the registry is edited by hand. `wingman_accounts` shows `mcp_allow`.
+- The presets still allow no MCP tool: `allowed_tools` must name `mcp__<server>__<tool>` for every requested server (and should also list Read, Grep and Glob, since explicit `allowed_tools` replace the preset). The recursion guard stays: the names `wingman` and `plugin_wingman*`, and any `mcp__wingman*` or `mcp__plugin_wingman*` entry in `allowed_tools`, are always refused.
 
 - A 429 or quota error (an `is_error` result with no `rate_limit_event`) now ends the run `rate_limited` instead of `failed`, and limits the account (`limited_reason: rate_limit`) for the wait quoted in the text, one hour when none is quoted, at most 24 hours and a minute. New pure `classifyFailure` and `parseResetDuration` in `failure.ts`. An `allowed` rate-limit event still limits nothing.
 - Runs that end `failed`, `failed_no_report` or `rate_limited` record `failure_reason` (`quota`, `rate_limit`, `auth`, `timeout`, `spawn`, `other`) in `meta.json`, shown in `wingman_status` and `wingman_list`. Only the enum is stored, never the error text; older metas load unchanged and the breaker is unchanged.

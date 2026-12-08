@@ -46,6 +46,8 @@ export interface AccountRow {
   /** Percent chance of being picked when the caller omits the account; absent when not eligible. */
   share?: number;
   models?: Account['models'];
+  /** Present only when the account opted in to MCP servers; absent means none may be requested. */
+  mcp_allow?: string[];
   config_dir: string;
   command: string;
   is_caller: boolean;
@@ -64,6 +66,7 @@ export interface PublicAccount {
   weight: number;
   share?: number;
   models?: Account['models'];
+  mcp_allow?: string[];
   runs: AccountRunCounts;
 }
 
@@ -90,6 +93,7 @@ export function accountRows(
     weight: weightOf(a),
     ...(eligible(a) ? { share: Math.round((weightOf(a) / total) * 1000) / 10 } : {}),
     ...(a.models !== undefined && Object.keys(a.models).length > 0 ? { models: a.models } : {}),
+    ...(a.mcp_allow !== undefined ? { mcp_allow: a.mcp_allow } : {}),
     config_dir: a.config_dir,
     command: a.command,
     is_caller: canonical(a.config_dir) === caller,
@@ -114,6 +118,7 @@ export function publicAccounts(
     weight: r.weight,
     ...(r.share !== undefined ? { share: r.share } : {}),
     ...(r.models !== undefined ? { models: r.models } : {}),
+    ...(r.mcp_allow !== undefined ? { mcp_allow: r.mcp_allow } : {}),
     runs: r.runs,
   }));
 }
