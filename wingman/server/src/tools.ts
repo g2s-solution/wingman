@@ -8,6 +8,7 @@ import { publicAccounts } from './accounts.js';
 import type { Account } from './types.js';
 import { DEFAULT_MAX_TURNS, TOOL_ITEM, runMayCommit } from './guard.js';
 import { maskSecrets, safeSummary } from './mask.js';
+import { MCP_MAX_SERVERS, MCP_NAME } from './mcp.js';
 import {
   getAccount,
   isActive,
@@ -197,7 +198,17 @@ const startInput = {
   allowed_tools: z
     .array(z.string().min(1).max(300).regex(TOOL_ITEM, 'invalid tool rule'))
     .max(100)
-    .optional(),
+    .optional()
+    .describe(
+      'Explicit tool rules; they replace the preset, so also list Read, Grep and Glob (and Edit, Write, Bash rules if the run needs them). MCP tools are named mcp__<server>__<tool> and must be listed here: no preset allows one.',
+    ),
+  mcp_servers: z
+    .array(z.string().min(1).max(64).regex(MCP_NAME, 'invalid MCP server name'))
+    .max(MCP_MAX_SERVERS)
+    .optional()
+    .describe(
+      "Opt-in, Claude accounts only: names of MCP servers to load into the run, taken from the target account's own config (never your own). The account must list them in its registry `mcp_allow` (wingman_accounts shows it; absent means none), and allowed_tools must name at least one mcp__<server>__<tool> rule per server, plus Read, Grep and Glob. Wingman's own server is always refused. The run still starts with --strict-mcp-config: only these servers load.",
+    ),
   max_turns: z
     .number()
     .int()
@@ -291,6 +302,7 @@ export function createHandlers(deps: ServerDeps = {}) {
         ...(input.model !== undefined ? { model: input.model } : {}),
         ...(input.preset !== undefined ? { preset: input.preset } : {}),
         ...(input.allowed_tools !== undefined ? { allowed_tools: input.allowed_tools } : {}),
+        ...(input.mcp_servers !== undefined ? { mcp_servers: input.mcp_servers } : {}),
         ...(input.max_turns !== undefined ? { max_turns: input.max_turns } : {}),
         ...(input.lock_key !== undefined ? { lock_key: input.lock_key } : {}),
         ...(input.setup !== undefined ? { setup: input.setup } : {}),

@@ -1,5 +1,6 @@
 import { assertToolItems } from '../guard.js';
 import { safeSummary } from '../mask.js';
+import { writeMcpConfig } from '../mcp.js';
 import { allowlistedEnv } from './env.js';
 import type { Account, Adapter, AgentEvent, RateLimitInfo, StartSpec } from '../types.js';
 
@@ -47,7 +48,7 @@ function denialText(denial: Record<string, unknown>): string {
 
 export const claudeAdapter: Adapter = {
   provider: 'claude',
-  capabilities: { allowedTools: true, maxTurns: true, agentCommits: true },
+  capabilities: { allowedTools: true, maxTurns: true, agentCommits: true, mcpServers: true },
 
   isRateLimitRejected,
 
@@ -61,6 +62,13 @@ export const claudeAdapter: Adapter = {
     args.push('--permission-mode', 'acceptEdits', '--permission-prompts', 'none');
     if (spec.max_turns !== undefined) args.push('--max-turns', String(spec.max_turns));
     args.push('--output-format', 'stream-json', '--verbose', '--strict-mcp-config');
+    if (spec.mcp_servers !== undefined && spec.mcp_servers.length > 0) {
+      if (spec.mcp_config_path === undefined)
+        throw new Error('mcp_servers need an mcp_config_path');
+      writeMcpConfig(account, spec.mcp_servers, spec.mcp_config_path);
+      // --mcp-config takes a list: the next word is a flag, so it ends there
+      args.push('--mcp-config', spec.mcp_config_path);
+    }
     if (spec.allowed_tools.length > 0) args.push('--allowedTools', ...spec.allowed_tools);
     if (spec.model) args.push('--model', spec.model);
     return { command: account.command, args };

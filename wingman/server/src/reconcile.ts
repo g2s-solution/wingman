@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { removeMcpConfig } from './mcp.js';
 import { runDir } from './paths.js';
 import { isSameProcess, terminateOrphanedGroup } from './proc.js';
 import { readMeta, updateStatus, writeResult } from './runs.js';
@@ -44,6 +45,7 @@ export function reconcile(meta: RunMeta, opts: ReconcileOptions = {}): RunMeta {
   // the supervisor may have finalized between the caller's read and the liveness check
   const again = readMeta(meta.id);
   if (TERMINAL_STATUSES.includes(again.status)) return again;
+  removeMcpConfig(meta.id);
   if (!existsSync(join(runDir(meta.id), 'result.md'))) {
     writeResult(meta.id, '[wingman] the run ended without a result message (supervisor gone)');
   }

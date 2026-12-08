@@ -35,6 +35,7 @@ const accountSchema = z
         opus: z.string().regex(MODEL_NAME).optional(),
       })
       .optional(),
+    mcp_allow: z.array(z.string().min(1)).optional(),
   })
   .passthrough();
 

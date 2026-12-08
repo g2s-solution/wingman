@@ -10821,7 +10821,7 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
     }
     return propValues;
   });
-  const isObject5 = isObject;
+  const isObject6 = isObject;
   const catchall = def.catchall;
   let value;
   const memo2 = globalConfig.memoizer;
@@ -10829,7 +10829,7 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
   inst._zod.parse = (payload, ctx) => {
     value ?? (value = _normalized.value);
     const input2 = payload.value;
-    if (!isObject5(input2)) {
+    if (!isObject6(input2)) {
       payload.issues.push({
         expected: "object",
         code: "invalid_type",
@@ -10965,7 +10965,7 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
     return doc.compile();
   };
   let fastpass;
-  const isObject5 = isObject;
+  const isObject6 = isObject;
   const jit = !globalConfig.jitless;
   const allowsEval2 = allowsEval;
   const fastEnabled = jit && allowsEval2.value;
@@ -10974,7 +10974,7 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
   inst._zod.parse = (payload, ctx) => {
     value ?? (value = _normalized.value);
     const input2 = payload.value;
-    if (!isObject5(input2)) {
+    if (!isObject6(input2)) {
       payload.issues.push({
         expected: "object",
         code: "invalid_type",
@@ -28612,8 +28612,8 @@ var StdioServerTransport = class {
 };
 
 // src/cli.ts
-import { chmodSync as chmodSync3, existsSync as existsSync5, readFileSync as readFileSync5, renameSync as renameSync3, writeFileSync as writeFileSync3 } from "node:fs";
-import { join as join9 } from "node:path";
+import { chmodSync as chmodSync4, existsSync as existsSync5, readFileSync as readFileSync6, renameSync as renameSync3, writeFileSync as writeFileSync4 } from "node:fs";
+import { join as join10 } from "node:path";
 
 // src/accounts.ts
 import { homedir as homedir3 } from "node:os";
@@ -28658,7 +28658,8 @@ var accountSchema = external_exports.object({
     haiku: external_exports.string().regex(MODEL_NAME).optional(),
     sonnet: external_exports.string().regex(MODEL_NAME).optional(),
     opus: external_exports.string().regex(MODEL_NAME).optional()
-  }).optional()
+  }).optional(),
+  mcp_allow: external_exports.array(external_exports.string().min(1)).optional()
 }).passthrough();
 var registrySchema = external_exports.object({ accounts: external_exports.array(accountSchema) });
 async function saveAccounts(registry2) {
@@ -29336,6 +29337,7 @@ function accountRows(accounts, caller, now = /* @__PURE__ */ new Date(), counts 
     weight: weightOf(a),
     ...eligible(a) ? { share: Math.round(weightOf(a) / total * 1e3) / 10 } : {},
     ...a.models !== void 0 && Object.keys(a.models).length > 0 ? { models: a.models } : {},
+    ...a.mcp_allow !== void 0 ? { mcp_allow: a.mcp_allow } : {},
     config_dir: a.config_dir,
     command: a.command,
     is_caller: canonical2(a.config_dir) === caller,
@@ -29354,6 +29356,7 @@ function publicAccounts(accounts, caller, now = /* @__PURE__ */ new Date(), coun
     weight: r.weight,
     ...r.share !== void 0 ? { share: r.share } : {},
     ...r.models !== void 0 ? { models: r.models } : {},
+    ...r.mcp_allow !== void 0 ? { mcp_allow: r.mcp_allow } : {},
     runs: r.runs
   }));
 }
@@ -29683,7 +29686,7 @@ import { homedir as homedir4 } from "node:os";
 import { delimiter, isAbsolute as isAbsolute2, join as join5, resolve as resolve5 } from "node:path";
 
 // package.json
-var package_default = { version: "0.5.12" };
+var package_default = { version: "0.5.13" };
 
 // src/doctor.ts
 var SHARED_ITEMS = [
@@ -30124,8 +30127,8 @@ ${DOCTOR_USAGE}
 }
 
 // src/gc.ts
-import { existsSync as existsSync4, readdirSync as readdirSync4, rmSync as rmSync3, statSync as statSync3 } from "node:fs";
-import { join as join8 } from "node:path";
+import { existsSync as existsSync4, readdirSync as readdirSync4, rmSync as rmSync4, statSync as statSync3 } from "node:fs";
+import { join as join9 } from "node:path";
 
 // src/proc.ts
 import { execFileSync } from "node:child_process";
@@ -30250,7 +30253,96 @@ function terminateOrphanedGroup(pgid, graceMs2 = GROUP_KILL_GRACE_MS) {
 
 // src/reconcile.ts
 import { existsSync as existsSync2 } from "node:fs";
+import { join as join7 } from "node:path";
+
+// src/mcp.ts
+import { chmodSync as chmodSync2, readFileSync as readFileSync4, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { join as join6 } from "node:path";
+var MCP_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+var MCP_MAX_SERVERS = 20;
+var WINGMAN_TOOL = /^mcp__(?:plugin_)?wingman/i;
+function isWingmanServer(name) {
+  const lower = name.toLowerCase();
+  return lower === "wingman" || lower.startsWith("plugin_wingman");
+}
+function toolPrefix(server) {
+  return `mcp__${server.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+}
+function mcpConfigFile(runId) {
+  return join6(runDir(runId), "mcp.json");
+}
+function assertMcpRequest(account, servers, allowedTools) {
+  for (const name of servers) {
+    if (!MCP_NAME.test(name)) {
+      throw new Error(
+        `Invalid mcp_servers name "${name.slice(0, 40)}": use letters, digits, _ . - (up to 64 characters)`
+      );
+    }
+    if (isWingmanServer(name)) {
+      throw new Error(
+        `mcp_servers may not include "${name}": a run must not load wingman's own server`
+      );
+    }
+  }
+  for (const item of allowedTools ?? []) {
+    if (WINGMAN_TOOL.test(item)) {
+      throw new Error(
+        `allowed_tools may not include "${item.slice(0, 60)}": wingman tools are never available in a run`
+      );
+    }
+  }
+  if (new Set(servers).size !== servers.length) throw new Error("mcp_servers has duplicate names");
+  if (account.mcp_allow === void 0) {
+    throw new Error(
+      `Account "${account.id}" has no mcp_allow, so no MCP server may be requested; add "mcp_allow": [<server names>] to that account in the registry to opt in`
+    );
+  }
+  const denied = servers.filter((s) => !account.mcp_allow?.includes(s));
+  if (denied.length > 0) {
+    throw new Error(
+      `mcp_servers not allowed on account "${account.id}" (its mcp_allow does not list them): ${denied.join(", ")}`
+    );
+  }
+  const unlisted = servers.filter((s) => {
+    const prefix = toolPrefix(s);
+    return !(allowedTools ?? []).some((t) => t === prefix || t.startsWith(`${prefix}__`));
+  });
+  if (unlisted.length > 0) {
+    throw new Error(
+      `mcp_servers without tools in allowed_tools: ${unlisted.join(", ")}; the presets allow no MCP tool, so name them as mcp__<server>__<tool> (and also list Read, Grep, Glob)`
+    );
+  }
+}
+function isObject2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function writeMcpConfig(account, names, file2) {
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync4(join6(account.config_dir, ".claude.json"), "utf8"));
+  } catch {
+    throw new Error(
+      `Cannot read the MCP servers of account "${account.id}": its .claude.json is missing or not valid JSON`
+    );
+  }
+  const all = isObject2(parsed) && isObject2(parsed.mcpServers) ? parsed.mcpServers : {};
+  const missing = names.filter((n) => !Object.hasOwn(all, n) || !isObject2(all[n]));
+  if (missing.length > 0) {
+    throw new Error(`MCP server not configured on account "${account.id}": ${missing.join(", ")}`);
+  }
+  const picked = {};
+  for (const n of names) picked[n] = all[n];
+  writeFileSync2(file2, JSON.stringify({ mcpServers: picked }), { mode: 384, flag: "wx" });
+  chmodSync2(file2, 384);
+}
+function removeMcpConfig(runId) {
+  try {
+    rmSync2(mcpConfigFile(runId), { force: true });
+  } catch {
+  }
+}
+
+// src/reconcile.ts
 var DEFAULT_NO_PID_GRACE_MS = 20 * 60 * 1e3;
 function graceMs(opts) {
   if (opts.noPidGraceMs !== void 0) return opts.noPidGraceMs;
@@ -30268,7 +30360,8 @@ function reconcile(meta3, opts = {}) {
   if (meta3.pid !== void 0) terminateOrphanedGroup(meta3.pid);
   const again = readMeta(meta3.id);
   if (TERMINAL_STATUSES.includes(again.status)) return again;
-  if (!existsSync2(join6(runDir(meta3.id), "result.md"))) {
+  removeMcpConfig(meta3.id);
+  if (!existsSync2(join7(runDir(meta3.id), "result.md"))) {
     writeResult(meta3.id, "[wingman] the run ended without a result message (supervisor gone)");
   }
   try {
@@ -30282,20 +30375,20 @@ function reconcile(meta3, opts = {}) {
 import { spawn } from "node:child_process";
 import { createHash as createHash2, randomBytes as randomBytes3 } from "node:crypto";
 import {
-  chmodSync as chmodSync2,
+  chmodSync as chmodSync3,
   closeSync as closeSync2,
   existsSync as existsSync3,
   mkdirSync as mkdirSync2,
   openSync as openSync2,
-  readFileSync as readFileSync4,
+  readFileSync as readFileSync5,
   linkSync,
   readdirSync as readdirSync3,
   realpathSync as realpathSync3,
   renameSync as renameSync2,
-  rmSync as rmSync2,
-  writeFileSync as writeFileSync2
+  rmSync as rmSync3,
+  writeFileSync as writeFileSync3
 } from "node:fs";
-import { isAbsolute as isAbsolute3, join as join7, relative } from "node:path";
+import { isAbsolute as isAbsolute3, join as join8, relative } from "node:path";
 var PROXY_VARS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
 var TIMED_OUT = 124;
 var MAX_OUTPUT = 16 * 1024 * 1024;
@@ -30353,15 +30446,15 @@ function withoutProxy(env) {
   return copy;
 }
 function locksDir() {
-  return join7(wingmanHome(), "locks");
+  return join8(wingmanHome(), "locks");
 }
 function lockPathFor(repo, lockKey) {
   const key = createHash2("sha256").update(`${realpathSync3(repo)}\0${lockKey}`).digest("hex");
-  return join7(locksDir(), `${key.slice(0, 24)}.lock`);
+  return join8(locksDir(), `${key.slice(0, 24)}.lock`);
 }
 function readLock(path) {
   try {
-    const parsed = JSON.parse(readFileSync4(path, "utf8"));
+    const parsed = JSON.parse(readFileSync5(path, "utf8"));
     return typeof parsed.pid === "number" ? parsed : void 0;
   } catch {
     return void 0;
@@ -30373,7 +30466,7 @@ function acquireLock(path, info) {
     try {
       const fd = openSync2(path, "wx", 384);
       try {
-        writeFileSync2(fd, JSON.stringify(info));
+        writeFileSync3(fd, JSON.stringify(info));
       } finally {
         closeSync2(fd);
       }
@@ -30399,12 +30492,12 @@ function acquireLock(path, info) {
           linkSync(aside, path);
         } catch {
         }
-        rmSync2(aside, { force: true });
+        rmSync3(aside, { force: true });
         throw new Error(`Lock key "${info.lock_key}" is already held by run ${moved.run_id}`, {
           cause: err
         });
       }
-      rmSync2(aside, { force: true });
+      rmSync3(aside, { force: true });
     }
   }
   throw new Error(`Could not acquire the lock for key "${info.lock_key}"`);
@@ -30418,18 +30511,18 @@ function setLockOwner(lockPath, pid) {
   else delete next.start_time;
   const tmp = `${lockPath}.${randomBytes3(4).toString("hex")}.tmp`;
   try {
-    writeFileSync2(tmp, JSON.stringify(next), { mode: 384 });
+    writeFileSync3(tmp, JSON.stringify(next), { mode: 384 });
     renameSync2(tmp, lockPath);
   } catch (err) {
-    rmSync2(tmp, { force: true });
+    rmSync3(tmp, { force: true });
     throw err;
   }
 }
 function releaseLocksOf(runId) {
   if (!existsSync3(locksDir())) return;
   for (const entry of readdirSync3(locksDir())) {
-    const path = join7(locksDir(), entry);
-    if (readLock(path)?.run_id === runId) rmSync2(path, { force: true });
+    const path = join8(locksDir(), entry);
+    if (readLock(path)?.run_id === runId) rmSync3(path, { force: true });
   }
 }
 async function execWithinBudget(exec, args, opts, deadline) {
@@ -30473,8 +30566,8 @@ async function createWorktree(opts) {
   }
   try {
     mkdirSync2(worktreesDir(), { recursive: true, mode: 448 });
-    chmodSync2(worktreesDir(), 448);
-    const path = join7(worktreesDir(), runId);
+    chmodSync3(worktreesDir(), 448);
+    const path = join8(worktreesDir(), runId);
     const branch = opts.createBranch === false ? void 0 : fromBase ? `wingman/${runId}` : `${callerBranch}-wm-${runId}`;
     const added = await execWithinBudget(
       exec,
@@ -30490,7 +30583,7 @@ async function createWorktree(opts) {
     if (lockPath) info.lockPath = lockPath;
     return info;
   } catch (err) {
-    if (lockPath) rmSync2(lockPath, { force: true });
+    if (lockPath) rmSync3(lockPath, { force: true });
     throw err;
   }
 }
@@ -30513,6 +30606,7 @@ async function worktreeDirty(path, exec = defaultExec2) {
 }
 async function removeWorktree(runId, exec = defaultExec2) {
   const meta3 = readMeta(runId);
+  removeMcpConfig(runId);
   const sharing = meta3.worktree ? listRuns().filter((m) => m.worktree === meta3.worktree) : [];
   if (meta3.worktree) {
     const busy = activeUsersOf(meta3.worktree, runId);
@@ -30532,7 +30626,7 @@ async function removeWorktree(runId, exec = defaultExec2) {
     if (removed.code !== 0) {
       const inside = relative(worktreesDir(), meta3.worktree);
       if (inside !== "" && !inside.startsWith("..") && !isAbsolute3(inside)) {
-        rmSync2(meta3.worktree, { recursive: true, force: true });
+        rmSync3(meta3.worktree, { recursive: true, force: true });
       }
     }
     await exec("git", ["worktree", "prune"], {
@@ -30610,7 +30704,7 @@ async function runGc(opts = {}) {
       runsKept++;
       continue;
     }
-    if (!dryRun) rmSync3(runDir(meta3.id), { recursive: true, force: true });
+    if (!dryRun) rmSync4(runDir(meta3.id), { recursive: true, force: true });
     removedIds.add(meta3.id);
   }
   let runsUnreadable = 0;
@@ -30687,7 +30781,7 @@ function removeStaleLocks(dryRun, removedRuns) {
   let removed = 0;
   for (const entry of readdirSync4(locksDir())) {
     if (!entry.endsWith(".lock")) continue;
-    const path = join8(locksDir(), entry);
+    const path = join9(locksDir(), entry);
     const held = readLock(path);
     let stale;
     if (held) {
@@ -30700,7 +30794,7 @@ function removeStaleLocks(dryRun, removedRuns) {
       }
     }
     if (!stale) continue;
-    if (!dryRun) rmSync3(path, { force: true });
+    if (!dryRun) rmSync4(path, { force: true });
     removed++;
   }
   return removed;
@@ -30772,12 +30866,12 @@ ${WAIT_USAGE}`);
 }
 function writeAtomic2(path, data) {
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync3(tmp, data, { mode: 384 });
-  chmodSync3(tmp, 384);
+  writeFileSync4(tmp, data, { mode: 384 });
+  chmodSync4(tmp, 384);
   renameSync3(tmp, path);
 }
 function readRawMeta(id) {
-  return JSON.parse(readFileSync5(join9(runDir(id), "meta.json"), "utf8"));
+  return JSON.parse(readFileSync6(join10(runDir(id), "meta.json"), "utf8"));
 }
 function asRunMeta(raw) {
   const pid = raw.pid;
@@ -30796,12 +30890,12 @@ function endDeadRun(id, raw) {
   try {
     const current2 = readRawMeta(id);
     if (typeof current2.status === "string" && current2.status !== "running") return current2.status;
-    if (!existsSync5(join9(runDir(id), "result.md"))) writeResult(id, NO_RESULT_TEXT);
+    if (!existsSync5(join10(runDir(id), "result.md"))) writeResult(id, NO_RESULT_TEXT);
     current2.status = "failed_no_report";
     current2.exit_code = null;
     current2.failure_reason = "other";
     current2.finished_at = typeof current2.finished_at === "string" ? current2.finished_at : (/* @__PURE__ */ new Date()).toISOString();
-    writeAtomic2(join9(runDir(id), "meta.json"), `${JSON.stringify(current2, null, 2)}
+    writeAtomic2(join10(runDir(id), "meta.json"), `${JSON.stringify(current2, null, 2)}
 `);
   } catch {
   }
@@ -30901,10 +30995,10 @@ ${GC_USAGE}`);
 
 // src/runner.ts
 import { randomUUID } from "node:crypto";
-import { closeSync as closeSync3, mkdirSync as mkdirSync3, openSync as openSync3, realpathSync as realpathSync4, rmSync as rmSync4 } from "node:fs";
+import { closeSync as closeSync3, mkdirSync as mkdirSync3, openSync as openSync3, realpathSync as realpathSync4, rmSync as rmSync5 } from "node:fs";
 import { spawn as spawn2 } from "node:child_process";
 import { createInterface } from "node:readline";
-import { relative as relative2, join as join11, isAbsolute as isAbsolute5 } from "node:path";
+import { relative as relative2, join as join12, isAbsolute as isAbsolute5 } from "node:path";
 
 // src/guard.ts
 var DEFAULT_PRESET = "readonly";
@@ -31095,7 +31189,7 @@ var NON_REJECTIONS = /* @__PURE__ */ new Set(["allowed", "allowed_warning"]);
 function isRateLimitRejected(info) {
   return info.status !== void 0 && !NON_REJECTIONS.has(info.status);
 }
-function isObject2(value) {
+function isObject3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function str(value) {
@@ -31109,7 +31203,7 @@ var DENIAL_KEYS_MAX = 5;
 var NO_COMMAND = "no command;";
 function denialText(denial) {
   const tool = denial.tool_name;
-  if (tool !== "Bash" || !isObject2(denial.tool_input)) return tool;
+  if (tool !== "Bash" || !isObject3(denial.tool_input)) return tool;
   const command = str(denial.tool_input.command);
   if (command === void 0) {
     const keys = Object.keys(denial.tool_input).slice(0, DENIAL_KEYS_MAX).join(",");
@@ -31123,7 +31217,7 @@ function denialText(denial) {
 }
 var claudeAdapter = {
   provider: "claude",
-  capabilities: { allowedTools: true, maxTurns: true, agentCommits: true },
+  capabilities: { allowedTools: true, maxTurns: true, agentCommits: true, mcpServers: true },
   isRateLimitRejected,
   buildCommand(account, spec) {
     assertToolItems(spec.allowed_tools, "allowed_tools");
@@ -31135,6 +31229,12 @@ var claudeAdapter = {
     args.push("--permission-mode", "acceptEdits", "--permission-prompts", "none");
     if (spec.max_turns !== void 0) args.push("--max-turns", String(spec.max_turns));
     args.push("--output-format", "stream-json", "--verbose", "--strict-mcp-config");
+    if (spec.mcp_servers !== void 0 && spec.mcp_servers.length > 0) {
+      if (spec.mcp_config_path === void 0)
+        throw new Error("mcp_servers need an mcp_config_path");
+      writeMcpConfig(account, spec.mcp_servers, spec.mcp_config_path);
+      args.push("--mcp-config", spec.mcp_config_path);
+    }
     if (spec.allowed_tools.length > 0) args.push("--allowedTools", ...spec.allowed_tools);
     if (spec.model) args.push("--model", spec.model);
     return { command: account.command, args };
@@ -31152,7 +31252,7 @@ var claudeAdapter = {
     } catch {
       return [];
     }
-    if (!isObject2(data)) return [];
+    if (!isObject3(data)) return [];
     const events = [];
     switch (data.type) {
       case "system": {
@@ -31164,10 +31264,10 @@ var claudeAdapter = {
       }
       case "assistant": {
         const message = data.message;
-        const content = isObject2(message) ? message.content : void 0;
+        const content = isObject3(message) ? message.content : void 0;
         if (!Array.isArray(content)) break;
         for (const block of content) {
-          if (!isObject2(block)) continue;
+          if (!isObject3(block)) continue;
           if (block.type === "text" && typeof block.text === "string") {
             events.push({ kind: "message", text: block.text });
           } else if (block.type === "tool_use" && typeof block.name === "string") {
@@ -31178,7 +31278,7 @@ var claudeAdapter = {
       }
       case "rate_limit_event": {
         const raw = data.rate_limit_info;
-        if (!isObject2(raw)) break;
+        if (!isObject3(raw)) break;
         const info = {};
         const status = str(raw.status);
         const resetsAt = num(raw.resetsAt);
@@ -31195,7 +31295,7 @@ var claudeAdapter = {
         const denials = [];
         if (Array.isArray(data.permission_denials)) {
           for (const d of data.permission_denials) {
-            if (isObject2(d) && typeof d.tool_name === "string") denials.push(denialText(d));
+            if (isObject3(d) && typeof d.tool_name === "string") denials.push(denialText(d));
           }
         }
         const isError = data.is_error === true || data.subtype !== void 0 && data.subtype !== "success";
@@ -31219,7 +31319,7 @@ var claudeAdapter = {
 // src/adapters/codex.ts
 var RATE_LIMIT = /rate.?limit|usage limit|insufficient_quota|too many requests|\bHTTP 429\b|\b429 Too Many/i;
 var COOLDOWN_SECONDS = 3600;
-function isObject3(value) {
+function isObject4(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function str2(value) {
@@ -31237,7 +31337,7 @@ function createParser() {
     } catch {
       return [];
     }
-    if (!isObject3(data)) return [];
+    if (!isObject4(data)) return [];
     switch (data.type) {
       case "thread.started": {
         const id = str2(data.thread_id);
@@ -31245,7 +31345,7 @@ function createParser() {
       }
       case "item.completed": {
         const item = data.item;
-        if (!isObject3(item)) return [];
+        if (!isObject4(item)) return [];
         if (item.type === "agent_message" && typeof item.text === "string") {
           last = item.text;
           return [{ kind: "message", text: item.text }];
@@ -31258,7 +31358,7 @@ function createParser() {
       case "turn.completed":
         return [{ kind: "finished", result: last, is_error: false, permission_denials: [] }];
       case "turn.failed": {
-        const error62 = isObject3(data.error) ? str2(data.error.message) : void 0;
+        const error62 = isObject4(data.error) ? str2(data.error.message) : void 0;
         const message = error62 ?? "the Codex turn failed";
         const events = [];
         if (RATE_LIMIT.test(message)) {
@@ -31376,7 +31476,7 @@ function permissionFor(preset) {
     bash
   };
 }
-function isObject4(value) {
+function isObject5(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function str3(value) {
@@ -31394,14 +31494,14 @@ function createParser2() {
     } catch {
       return [];
     }
-    if (!isObject4(data)) return [];
+    if (!isObject5(data)) return [];
     const events = [];
     const session = str3(data.sessionID);
     if (session && !sessionSeen) {
       sessionSeen = true;
       events.push({ kind: "started", session_id: session });
     }
-    const part = isObject4(data.part) ? data.part : void 0;
+    const part = isObject5(data.part) ? data.part : void 0;
     switch (data.type) {
       case "text": {
         const text = part ? str3(part.text) : void 0;
@@ -31414,7 +31514,7 @@ function createParser2() {
       case "tool_use": {
         const tool = part ? str3(part.tool) : void 0;
         if (tool) events.push({ kind: "tool", name: tool });
-        const state = part && isObject4(part.state) ? part.state : void 0;
+        const state = part && isObject5(part.state) ? part.state : void 0;
         const error62 = state ? str3(state.error) : void 0;
         if (tool && error62?.startsWith("Permission denied")) denials.push(tool);
         break;
@@ -31432,8 +31532,8 @@ function createParser2() {
         break;
       }
       case "error": {
-        const error62 = isObject4(data.error) ? data.error : {};
-        const nested = isObject4(error62.data) ? str3(error62.data.message) : void 0;
+        const error62 = isObject5(data.error) ? data.error : {};
+        const nested = isObject5(error62.data) ? str3(error62.data.message) : void 0;
         const message = str3(error62.message) ?? nested ?? str3(error62.name) ?? "the OpenCode run failed";
         if (error62.status === 429 || RATE_LIMIT2.test(message)) {
           events.push({
@@ -31562,8 +31662,8 @@ async function tripBreaker(account, config2 = breakerConfig(), runs = listRuns()
 
 // src/snapshot.ts
 import { createHash as createHash3 } from "node:crypto";
-import { existsSync as existsSync6, readFileSync as readFileSync6, readdirSync as readdirSync5, statSync as statSync4 } from "node:fs";
-import { isAbsolute as isAbsolute4, join as join10, resolve as resolve6 } from "node:path";
+import { existsSync as existsSync6, readFileSync as readFileSync7, readdirSync as readdirSync5, statSync as statSync4 } from "node:fs";
+import { isAbsolute as isAbsolute4, join as join11, resolve as resolve6 } from "node:path";
 var SNAPSHOT_TIMEOUT_MS = 3e4;
 var sha = (text) => createHash3("sha256").update(text).digest("hex");
 async function git(exec, repo, args) {
@@ -31580,9 +31680,9 @@ function hashHooks(hooksDir) {
   for (const name of readdirSync5(hooksDir).sort()) {
     if (name.endsWith(".sample")) continue;
     try {
-      const path = join10(hooksDir, name);
+      const path = join11(hooksDir, name);
       if (!statSync4(path).isFile()) continue;
-      const content = readFileSync6(path);
+      const content = readFileSync7(path);
       lines.push(`${name} ${content.length} ${createHash3("sha256").update(content).digest("hex")}`);
     } catch {
       lines.push(`${name} unreadable`);
@@ -31851,6 +31951,7 @@ async function runSupervisor(runId) {
     child.on("error", () => settle2(null, null));
   });
   if (timer) clearTimeout(timer);
+  removeMcpConfig(runId);
   try {
     eventLog?.close();
   } catch {
@@ -31935,6 +32036,7 @@ function maybeRunSupervisor(argv = process.argv) {
       process.exit(0);
     },
     async (err) => {
+      removeMcpConfig(runId);
       process.stderr.write(
         `supervisor failed: ${err instanceof Error ? err.message : String(err)}
 `
@@ -31956,7 +32058,7 @@ async function gitOut(exec, cwd, args) {
 function launchSupervisor(meta3, payload, env, entry) {
   const dir = runDir(meta3.id);
   mkdirSync3(dir, { recursive: true, mode: 448 });
-  const fd = openSync3(join11(dir, "events.jsonl"), "a", 384);
+  const fd = openSync3(join12(dir, "events.jsonl"), "a", 384);
   let child;
   try {
     child = spawn2(process.execPath, [entry, "--supervise", meta3.id], {
@@ -32005,6 +32107,15 @@ async function startRun(opts) {
     throw new Error(
       `allowed_tools are Claude tool rules and are not supported for provider "${adapter.provider}"; choose a preset instead`
     );
+  }
+  const mcpServers = opts.mcp_servers !== void 0 && opts.mcp_servers.length > 0;
+  if (mcpServers) {
+    if (!adapter.capabilities.mcpServers) {
+      throw new Error(
+        `mcp_servers are not supported for provider "${adapter.provider}"; only Claude accounts can load MCP servers`
+      );
+    }
+    assertMcpRequest(opts.account, opts.mcp_servers ?? [], opts.allowed_tools);
   }
   const model = resolveModel(opts.account, opts.model);
   if (model !== void 0) assertModelName(model);
@@ -32077,7 +32188,7 @@ async function startRun(opts) {
       lockPath = wt.lockPath;
       meta3.worktree = wt.path;
       if (wt.branch !== void 0) meta3.run_branch = wt.branch;
-      runCwd = offset ? join11(wt.path, offset) : wt.path;
+      runCwd = offset ? join12(wt.path, offset) : wt.path;
       meta3.run_cwd = runCwd;
       patchRunning(meta3.id, {
         worktree: wt.path,
@@ -32120,6 +32231,7 @@ async function startRun(opts) {
     session_id: sessionId,
     append_system_prompt: guardPrompt(adapter.provider),
     preset: opts.preset ?? DEFAULT_PRESET,
+    ...mcpServers ? { mcp_servers: opts.mcp_servers ?? [], mcp_config_path: mcpConfigFile(meta3.id) } : {},
     ...model !== void 0 ? { model } : {},
     ...maxTurns !== void 0 ? { max_turns: maxTurns } : {}
   };
@@ -32152,7 +32264,7 @@ async function discardStart(meta3, exec) {
   }
   await deleteRunBranch(meta3, exec);
   releaseLocksOf(meta3.id);
-  rmSync4(runDir(meta3.id), { recursive: true, force: true });
+  rmSync5(runDir(meta3.id), { recursive: true, force: true });
 }
 async function deleteRunBranch(meta3, exec) {
   const branch = meta3.run_branch;
@@ -40511,7 +40623,12 @@ var startInput = {
   preset: external_exports.string().min(1).optional().describe(
     'Tool preset: "readonly" (default), "edit-files" (changes files and commits; runs only git and date in Bash, files are read and changed with the Read, Grep, Glob, Edit and Write tools) or "edit" (also runs node, npm and cat, grep, ls, head, tail, wc and diff: arbitrary code).'
   ),
-  allowed_tools: external_exports.array(external_exports.string().min(1).max(300).regex(TOOL_ITEM, "invalid tool rule")).max(100).optional(),
+  allowed_tools: external_exports.array(external_exports.string().min(1).max(300).regex(TOOL_ITEM, "invalid tool rule")).max(100).optional().describe(
+    "Explicit tool rules; they replace the preset, so also list Read, Grep and Glob (and Edit, Write, Bash rules if the run needs them). MCP tools are named mcp__<server>__<tool> and must be listed here: no preset allows one."
+  ),
+  mcp_servers: external_exports.array(external_exports.string().min(1).max(64).regex(MCP_NAME, "invalid MCP server name")).max(MCP_MAX_SERVERS).optional().describe(
+    "Opt-in, Claude accounts only: names of MCP servers to load into the run, taken from the target account's own config (never your own). The account must list them in its registry `mcp_allow` (wingman_accounts shows it; absent means none), and allowed_tools must name at least one mcp__<server>__<tool> rule per server, plus Read, Grep and Glob. Wingman's own server is always refused. The run still starts with --strict-mcp-config: only these servers load."
+  ),
   max_turns: external_exports.number().int().positive().max(1e3).optional().describe(
     `Turn limit; default by preset: ${Object.entries(DEFAULT_MAX_TURNS).map(([name, turns]) => `${name} ${turns}`).join(", ")}. An explicit value wins, up to 1000.`
   ),
@@ -40570,6 +40687,7 @@ function createHandlers(deps = {}) {
         ...input2.model !== void 0 ? { model: input2.model } : {},
         ...input2.preset !== void 0 ? { preset: input2.preset } : {},
         ...input2.allowed_tools !== void 0 ? { allowed_tools: input2.allowed_tools } : {},
+        ...input2.mcp_servers !== void 0 ? { mcp_servers: input2.mcp_servers } : {},
         ...input2.max_turns !== void 0 ? { max_turns: input2.max_turns } : {},
         ...input2.lock_key !== void 0 ? { lock_key: input2.lock_key } : {},
         ...input2.setup !== void 0 ? { setup: input2.setup } : {}
