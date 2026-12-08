@@ -32,7 +32,7 @@ In the caller's Claude Code:
 /plugin install wingman@wingman-marketplace
 ```
 
-Restart the session. The plugin is needed in each profile you delegate from (profiles that share `plugins` get it together); the target of a run loads no MCP servers. To update later:
+Restart the session. The plugin is needed in each profile you delegate from (profiles that share `plugins` get it together); the target of a run loads no MCP servers unless you opt in (see "MCP servers in a run"). To update later:
 
 ```bash
 claude plugin marketplace update wingman-marketplace && claude plugin update wingman@wingman-marketplace
@@ -275,6 +275,7 @@ Run state lives in `~/.wingman/runs/<id>/`. Do not read `events.jsonl`: it holds
 - On macOS the process checks use `ps` and have had little real-world use (see Requirements).
 - A run cannot be resumed; start a new one. There is no automatic failover when an account is rate limited: the answer names the alternatives and you decide.
 - Wingman relies on `--strict-mcp-config` and the stream-json output of Claude Code; other Claude Code versions than the tested one may behave differently.
+- MCP servers in a run are opt-in (`mcp_servers` on `wingman_start`, Claude accounts only). By default a run loads none. To allow some, add `"mcp_allow": ["name", ...]` to that account in `accounts.json` (absent means none); a run may then request only listed servers. Wingman copies just the requested entries from the target account's own `<config_dir>/.claude.json` `mcpServers` into a per-run file (mode 0600, removed when the run ends) and passes `--mcp-config` with `--strict-mcp-config` kept. The presets allow no MCP tool, so `allowed_tools` must name `mcp__<server>__<tool>` for each server, plus Read, Grep and Glob. The servers `wingman` and `plugin_wingman*` and any `mcp__wingman*` tool are always refused. The requested servers run with the target account's credentials and are outside the presets: allow only servers you trust a run with.
 
 ## More
 
